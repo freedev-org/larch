@@ -25,11 +25,15 @@ export function larch_compile(path: string, config?: LarchConfig): Larch {
         declarations: [],
     }
 
-    if (!larch_lexer(larch, main_module)) {
+    try {
+        if (!larch_lexer(larch, main_module)) {
+            return larch
+        }
+
+        larch_parser(larch, main_module)
+
         return larch
+    } finally {
+        rbuf.close(file)
     }
-
-    larch_parser(larch, main_module)
-
-    return larch
 }

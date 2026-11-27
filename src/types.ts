@@ -7,7 +7,9 @@ export enum TokenType {
     CloseBrace,
     Keyword,
     Colon,
+    Point,
     Operator,
+    Unknown,
 }
 
 export interface Token {
