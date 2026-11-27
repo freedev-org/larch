@@ -50,7 +50,6 @@ export interface Component {
     module_name: string
     type: string | null
     parent: Component | null
-    owner_type: Type | null
     declarations: Declaration[]
     traits: string[]
     requirements: string[][]

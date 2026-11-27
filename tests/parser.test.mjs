@@ -39,24 +39,25 @@ test('parses types, components, traits, requirements and nested conditions', () 
 
         doc type Widget \`Widget type documentation\`
         type Widget {
-            doc \`Button documentation\` comp Button {
-                doc \`Click trait documentation\` trait Click
-                req Accessible or Focusable
-                when enabled or visible {
-                    req Renderable
-                }
-            }
             when configured {
                 req Configured
             }
             req Typed
+        }
+
+        doc \`Button documentation\` comp Button : Widget {
+            doc \`Click trait documentation\` trait Click
+            req Accessible or Focusable
+            when enabled or visible {
+                req Renderable
+            }
         }
     `
 
     withProject(source, (larch) => {
         assert.deepEqual(larch.errors, [])
         assert.ok(larch.modules['<main>'])
-        assert.equal(larch.modules['<main>'].declarations.length, 4)
+        assert.equal(larch.modules['<main>'].declarations.length, 6)
 
         const root = larch.components.Root
         assert.ok(root)
@@ -81,10 +82,10 @@ test('parses types, components, traits, requirements and nested conditions', () 
         assert.deepEqual(widget.conditions[0].traits, ['configured'])
         assert.deepEqual(widget.conditions[0].requirements, [['Configured']])
 
-        const button = larch.components['Widget.Button']
+        const button = larch.components.Button
         assert.ok(button)
         assert.equal(button.parent, null)
-        assert.equal(button.owner_type, widget)
+        assert.equal(button.type, 'Widget')
         assert.deepEqual(button.traits, ['Click'])
         assert.deepEqual(button.requirements, [['Accessible', 'Focusable'], ['Renderable']])
         assert.deepEqual(button.conditions[0].traits, ['enabled', 'visible'])
@@ -108,14 +109,30 @@ test('parses types, components, traits, requirements and nested conditions', () 
     })
 })
 
-test('supports components declared at module scope and components nested in a type', () => {
-    withProject('type Container { comp Item {} } comp Standalone {}', (larch) => {
+test('allows only req and when declarations inside type bodies', () => {
+    withProject('type Container { comp Item { trait Nested } when enabled { req Ready } req Available } comp Standalone {}', (larch) => {
+        assert.ok(larch.errors.some(({ error }) => /Only req and when declarations are allowed inside type bodies/.test(error)))
+        assert.deepEqual(larch.types.Container.requirements, [['Ready'], ['Available']])
+        assert.deepEqual(larch.types.Container.conditions[0].requirements, [['Ready']])
+        assert.equal(larch.components.Item, undefined)
+        assert.ok(larch.components.Standalone)
+    })
+})
+
+test('rejects documentation declarations inside type bodies', () => {
+    withProject('type Example { doc `not allowed here` }', (larch) => {
+        assert.ok(larch.errors.some(({ error }) => /Only req and when declarations are allowed inside type bodies/.test(error)))
+        assert.deepEqual(larch.documentations, {})
+    })
+})
+
+test('supports components declared at module scope and nested in other components', () => {
+    withProject('comp Container { comp Item {} } comp Standalone {}', (larch) => {
         assert.deepEqual(larch.errors, [])
         assert.ok(larch.components.Standalone)
         assert.equal(larch.components.Standalone.parent, null)
         assert.ok(larch.components['Container.Item'])
-        assert.equal(larch.components['Container.Item'].parent, null)
-        assert.equal(larch.components['Container.Item'].owner_type, larch.types.Container)
+        assert.equal(larch.components['Container.Item'].parent, larch.components.Container)
     })
 })
 

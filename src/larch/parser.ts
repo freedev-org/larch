@@ -90,13 +90,6 @@ class ParseSession {
             parent = parent.parent
         }
 
-        if (context.type) {
-            const owned = this.larch.components[`${context.type.qualified_name}.${target_name}`]
-            if (owned) {
-                return owned
-            }
-        }
-
         const root_key = module.name === '<main>' ? target_name : `${module.name}.${target_name}`
         const root = this.larch.components[root_key]
         if (root) {
@@ -226,19 +219,13 @@ class Parser {
                 const child_start = this.position
                 let child: Declaration | null = null
 
-                if (this.is_keyword('doc')) {
-                    child = this.parse_documentation()
-                } else if (this.is_keyword('comp')) {
-                    child = this.parse_component(context)
-                } else if (this.is_keyword('when')) {
+                if (this.is_keyword('when')) {
                     child = this.parse_when(context)
                 } else if (this.is_keyword('req')) {
-                    // req is accepted here so Type.requirements can represent
-                    // requirements declared directly by a type.
                     child = this.parse_requirement(context)
                 } else {
-                    this.report(this.peek(), 'Only comp, when, req and doc declarations are allowed inside type bodies.')
-                    this.advance()
+                    this.report(this.peek(), 'Only req and when declarations are allowed inside type bodies.')
+                    this.skip_invalid_type_declaration()
                 }
 
                 if (child) {
@@ -255,6 +242,44 @@ class Parser {
 
         declaration.tokens = this.module.tokens.slice(start, this.position)
         return declaration
+    }
+
+    /**
+     * Skips a declaration that is not permitted inside a type body.
+     * Component declarations have a brace-delimited body, so skip the whole
+     * declaration instead of letting its closing brace terminate the type.
+     */
+    private skip_invalid_type_declaration(): void {
+        if (!this.is_keyword('comp')) {
+            this.advance()
+            return
+        }
+
+        this.advance() // comp
+
+        while (
+            !this.at_end() &&
+            !this.check(TokenType.OpenBrace) &&
+            !this.check(TokenType.CloseBrace) &&
+            !this.is_keyword('req') &&
+            !this.is_keyword('when')
+        ) {
+            this.advance()
+        }
+
+        if (!this.match(TokenType.OpenBrace)) {
+            return
+        }
+
+        let depth = 1
+        while (!this.at_end() && depth > 0) {
+            const token = this.advance()
+            if (token?.type === TokenType.OpenBrace) {
+                depth++
+            } else if (token?.type === TokenType.CloseBrace) {
+                depth--
+            }
+        }
     }
 
     private parse_component(parent_context: ParseContext): Declaration | null {
@@ -276,15 +301,13 @@ class Parser {
         }
 
         const parent = parent_context.component
-        const owner_type = parent_context.type
-        const qualified_name = this.make_component_qualified_name(name_token.lexeme, parent, owner_type)
+        const qualified_name = this.make_component_qualified_name(name_token.lexeme, parent)
         const component: Component = {
             name: name_token.lexeme,
             qualified_name,
             module_name: this.module.name,
             type: component_type,
             parent,
-            owner_type,
             declarations: [],
             traits: [],
             requirements: [],
@@ -731,14 +754,8 @@ class Parser {
         return this.module.name === '<main>' ? name : `${this.module.name}.${name}`
     }
 
-    private make_component_qualified_name(name: string, parent: Component | null, owner_type: Type | null): string {
-        if (parent) {
-            return `${parent.qualified_name}.${name}`
-        }
-        if (owner_type) {
-            return `${owner_type.qualified_name}.${name}`
-        }
-        return this.make_qualified_name(name)
+    private make_component_qualified_name(name: string, parent: Component | null): string {
+        return parent ? `${parent.qualified_name}.${name}` : this.make_qualified_name(name)
     }
 
     private make_documentation_key(type: DocumentationType, name: string): string {
