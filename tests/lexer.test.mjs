@@ -69,6 +69,64 @@ test('classifies and/or as operators, not identifiers', () => {
     ])
 })
 
+test('ignores full-line and trailing # comments without producing tokens or errors', () => {
+    const result = lex([
+        '# this is a full-line comment: @ { not Larch syntax',
+        'comp CPU {} # trailing comment: invalid @ token',
+        '# comment at end of file',
+    ].join('\n'))
+
+    assert.equal(result.success, true)
+    assert.deepEqual(token_pairs(result.tokens), [
+        { type: TokenType.Keyword, lexeme: 'comp' },
+        { type: TokenType.Identifier, lexeme: 'CPU' },
+        { type: TokenType.OpenBrace, lexeme: '{' },
+        { type: TokenType.CloseBrace, lexeme: '}' },
+    ])
+    assert.deepEqual(result.tokens.map(({ line, column }) => ({ line, column })), [
+        { line: 2, column: 1 },
+        { line: 2, column: 6 },
+        { line: 2, column: 10 },
+        { line: 2, column: 11 },
+    ])
+    assert.deepEqual(result.errors, [])
+})
+
+test('does not interpret # inside single-line or multiline backtick strings as comments', () => {
+    const source = [
+        'doc `a # remains part of this string`',
+        'doc `first line # still string',
+        '# second line is also string content` # this part is a comment',
+        'comp CPU {}',
+    ].join('\n')
+    const result = lex(source)
+
+    assert.equal(result.success, true)
+    assert.deepEqual(token_pairs(result.tokens), [
+        { type: TokenType.Keyword, lexeme: 'doc' },
+        { type: TokenType.String, lexeme: '`a # remains part of this string`' },
+        { type: TokenType.Keyword, lexeme: 'doc' },
+        { type: TokenType.String, lexeme: '`first line # still string\n# second line is also string content`' },
+        { type: TokenType.Keyword, lexeme: 'comp' },
+        { type: TokenType.Identifier, lexeme: 'CPU' },
+        { type: TokenType.OpenBrace, lexeme: '{' },
+        { type: TokenType.CloseBrace, lexeme: '}' },
+    ])
+    assert.deepEqual(result.errors, [])
+})
+
+test('ignores CRLF comments and resumes lexing at the correct next line', () => {
+    const result = lex('# comment\r\ncomp CPU {} # trailing\r\ntype GPU {}')
+
+    assert.equal(result.success, true)
+    assert.deepEqual(result.tokens.filter(({ type }) => type === TokenType.Keyword)
+        .map(({ lexeme, line, column }) => ({ lexeme, line, column })), [
+        { lexeme: 'comp', line: 2, column: 1 },
+        { lexeme: 'type', line: 3, column: 1 },
+    ])
+    assert.deepEqual(result.errors, [])
+})
+
 test('recognizes identifiers containing letters, numbers, underscores and hyphens', () => {
     const identifiers = [
         'token1',

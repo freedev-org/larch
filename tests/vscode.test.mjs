@@ -36,6 +36,46 @@ test('tokenizer recognizes Larch declarations, operators, punctuation and multil
     assert.ok(tokens.some(({ kind, value }) => kind === 'operator' && value === 'or'))
 })
 
+test('extension tokenizer ignores # comments but preserves hashes inside multiline strings', () => {
+    const tokens = service.tokenizeLarch([
+        '# comp Fake {}',
+        'comp CPU {} # use missing.Component',
+        'doc `first line # string content',
+        '# still part of the multiline string` # actual comment',
+        'type ComputeNode {}',
+    ].join('\n'))
+
+    assert.ok(tokens.some(({ kind, value }) => kind === 'identifier' && value === 'CPU'))
+    assert.ok(tokens.some(({ kind, value }) => kind === 'identifier' && value === 'ComputeNode'))
+    assert.ok(!tokens.some(({ value }) => value === 'Fake' || value === 'missing' || value === 'Component'))
+    assert.ok(tokens.some(({ kind, value }) => kind === 'string'
+        && value === '`first line # string content\n# still part of the multiline string`'))
+    assert.equal(tokens.find(({ value }) => value === 'ComputeNode').line, 4)
+})
+
+test('TextMate grammar highlights # comments after strings and language config enables comment continuation', () => {
+    const grammarPath = new URL('../plugins/vscode/syntaxes/larch.tmLanguage.json', import.meta.url)
+    const grammar = JSON.parse(fs.readFileSync(grammarPath, 'utf8'))
+    const stringPatternIndex = grammar.patterns.findIndex((item) => item.include === '#strings')
+    const commentPatternIndex = grammar.patterns.findIndex((item) => item.include === '#comments')
+
+    assert.ok(stringPatternIndex >= 0)
+    assert.ok(commentPatternIndex > stringPatternIndex,
+        'strings must be tokenized before comments so # inside strings is not highlighted as a comment')
+    assert.equal(grammar.repository.comments.name, 'comment.line.number-sign.larch')
+    assert.equal(grammar.repository.comments.match, '#.*$')
+
+    const extension = require('../plugins/vscode/extension.cjs')
+    const configuration = extension.createLanguageConfiguration()
+    assert.equal(configuration.comments.lineComment, '#')
+    assert.deepEqual(configuration.brackets, [['{', '}']])
+    assert.ok(configuration.autoClosingPairs.some((pair) => pair.open === '`' && pair.close === '`'))
+
+    const manifest = JSON.parse(fs.readFileSync(new URL('../plugins/vscode/package.json', import.meta.url), 'utf8'))
+    assert.equal(manifest.contributes.languages[0].configuration, undefined,
+        'the language configuration is registered after activation instead of being loaded from JSON at startup')
+})
+
 test('indexes explicit imports and provides their module file and imported component definitions', () => {
     const project = createProject()
     try {
@@ -352,6 +392,10 @@ test('registers completion, hover, type/trait definitions and whole-path import/
             },
         },
         window: {
+            createOutputChannel(name) {
+                registrations.outputChannelName = name
+                return { appendLine(message) { registrations.outputMessages ||= []; registrations.outputMessages.push(message) }, dispose() {} }
+            },
             showTextDocument(uri, options) {
                 registrations.opened = { uri, options }
                 return Promise.resolve()
@@ -365,6 +409,10 @@ test('registers completion, hover, type/trait definitions and whole-path import/
             onDidChangeConfiguration() { return disposable },
         },
         languages: {
+            setLanguageConfiguration(languageId, configuration) {
+                registrations.languageConfiguration = { languageId, configuration }
+                return disposable
+            },
             registerCompletionItemProvider(_selector, provider) { registrations.completion = provider; return disposable },
             registerHoverProvider(_selector, provider) { registrations.hover = provider; return disposable },
             registerDefinitionProvider(_selector, provider) { registrations.definition = provider; return disposable },
@@ -392,6 +440,9 @@ test('registers completion, hover, type/trait definitions and whole-path import/
 
         const extension = require('../plugins/vscode/extension.cjs')
         extension.activate({ subscriptions: [] })
+        assert.equal(registrations.outputChannelName, 'Larch')
+        assert.equal(registrations.languageConfiguration.languageId, 'larch')
+        assert.equal(registrations.languageConfiguration.configuration.comments.lineComment, '#')
 
         function documentFor(text, version = 1) {
             return {
@@ -448,6 +499,14 @@ test('registers completion, hover, type/trait definitions and whole-path import/
         const completionPosition = { line: 4, character: 'comp Next { use lib.parts.'.length }
         const completions = registrations.completion.provideCompletionItems(completionDocument, completionPosition)
         assert.ok(completions.some((item) => item.label === 'CPU'))
+
+        // A language configuration registration failure must not abort the rest
+        // of extension activation or propagate as an unhandled activation error.
+        const originalSetLanguageConfiguration = vscode.languages.setLanguageConfiguration
+        vscode.languages.setLanguageConfiguration = () => { throw new Error('simulated configuration failure') }
+        assert.doesNotThrow(() => extension.activate({ subscriptions: [] }))
+        assert.ok(registrations.outputMessages.some((message) => message.includes('simulated configuration failure')))
+        vscode.languages.setLanguageConfiguration = originalSetLanguageConfiguration
     } finally {
         Module._load = originalLoad
         project.cleanup()

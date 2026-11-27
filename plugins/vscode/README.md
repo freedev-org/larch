@@ -4,7 +4,8 @@ VS Code language support for Larch architecture descriptions (`.larch`). The ext
 
 ## Features
 
-- TextMate syntax highlighting for Larch keywords, logical operators, identifiers, punctuation and multiline backtick strings.
+- TextMate syntax highlighting for Larch keywords, logical operators, identifiers, punctuation, `#` line comments and multiline backtick strings.
+- Bash-style `#` comments, including comments after declarations. Pressing Enter inside a comment automatically continues the comment marker on the next line using VS Code's native language-comment behavior.
 - Context-aware completion for keywords, components, types, traits and module names. Explicit `doc comp`, `doc type` and `doc trait` declarations also introduce completion symbols, even when no separate declaration exists in that module.
 - Completion sees declarations from explicitly imported modules and modules loaded implicitly through qualified `use` declarations.
 - Hover documentation for identifiers documented with `doc`, supporting both explicit and implicit documentation targets.
@@ -75,6 +76,15 @@ doc comp MemoryFabric `Interconnect for memory controllers.`
 
 ## Documentation
 
+Larch supports single-line comments beginning with `#`. The comment runs to the end of the line; `#` inside a backtick string is not a comment. The extension registers its VS Code language configuration programmatically during activation (rather than having VS Code load a separate configuration JSON from the extension manifest). Its `comments.lineComment` setting enables comment toggling and native `#` continuation when pressing Enter in a comment:
+
+```larch
+# Memory architecture for the compute node.
+comp MemorySystem { # inline comment
+    doc `The # character is part of this documentation string.`
+}
+```
+
 Both forms supported by the Larch parser are indexed:
 
 ```larch
@@ -85,3 +95,7 @@ comp StorageController {}
 ```
 
 The implicit form places the `doc` declaration immediately before the declaration it documents.
+
+### Troubleshooting activation
+
+The extension creates an output channel named **Larch**. If language configuration registration or a language provider fails, the error is written there instead of being allowed to escape as an unhandled provider exception. Open **View → Output** and select **Larch** to inspect extension diagnostics.

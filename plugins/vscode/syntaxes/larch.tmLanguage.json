@@ -3,12 +3,27 @@
   "name": "Larch",
   "scopeName": "source.larch",
   "patterns": [
-    { "include": "#strings" },
-    { "include": "#keywords" },
-    { "include": "#operators" },
-    { "include": "#declarations" },
-    { "include": "#punctuation" },
-    { "include": "#identifiers" }
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#punctuation"
+    },
+    {
+      "include": "#identifiers"
+    }
   ],
   "repository": {
     "strings": {
@@ -21,6 +36,10 @@
           "match": "\\\\`"
         }
       ]
+    },
+    "comments": {
+      "name": "comment.line.number-sign.larch",
+      "match": "#.*$"
     },
     "keywords": {
       "name": "keyword.control.larch",

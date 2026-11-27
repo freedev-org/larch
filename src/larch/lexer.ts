@@ -95,6 +95,24 @@ export function larch_lexer(larch: Larch, module: Module): boolean {
         const token_line = line
         const token_column = column
 
+        // A comment starts with # and continues up to (but not including)
+        // the next line break. The newline is consumed by the whitespace
+        // handling on the next iteration so line/column tracking stays
+        // consistent for LF, CRLF and CR files.
+        if (character === '#') {
+            while (true) {
+                const next = rbuf.peek(module.file)
+
+                if (next === null || next === '\n' || next === '\r') {
+                    break
+                }
+
+                consume()
+            }
+
+            continue
+        }
+
         if (character === '`') {
             let lexeme = consume()!
             let closed = false

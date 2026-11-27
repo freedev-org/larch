@@ -31,9 +31,13 @@
     "languages": [
       {
         "id": "larch",
-        "aliases": ["Larch", "larch"],
-        "extensions": [".larch"],
-        "configuration": "./language-configuration.json"
+        "aliases": [
+          "Larch",
+          "larch"
+        ],
+        "extensions": [
+          ".larch"
+        ]
       }
     ],
     "grammars": [
@@ -55,7 +59,9 @@
         "larch.includePaths": {
           "type": "array",
           "default": [],
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "Additional directories searched when resolving imported Larch modules. Relative paths are resolved from the workspace root."
         }
       }

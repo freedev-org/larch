@@ -95,6 +95,27 @@ test('accepts a valid architecture file and supports quiet mode', () => {
     }
 })
 
+test('compiles and interprets a module containing full-line and trailing comments', () => {
+    const project = create_project()
+    try {
+        project.write('comments.larch', [
+            '# Top-level note: this must not become a token.',
+            'comp compute-rack { # inline comment',
+            '  req powered # the child must provide this trait',
+            '  comp processor { trait powered } # valid child',
+            '}',
+            '# comment at end of file',
+        ].join('\n'))
+
+        const result = run_cli(['--quiet', 'comments.larch'], project.directory)
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(result.stdout, '')
+        assert.equal(result.stderr, '')
+    } finally {
+        project.cleanup()
+    }
+})
+
 test('reports every semantic error, source excerpts, and the error count as exit status', () => {
     const project = create_project()
     try {

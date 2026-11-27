@@ -74,6 +74,15 @@ function tokenizeLarch(source) {
             continue
         }
 
+        // Match the compiler lexer: comments are discarded, end before the
+        // line break, and never start inside a backtick string.
+        if (character === '#') {
+            while (offset < source.length && source[offset] !== '\n' && source[offset] !== '\r') {
+                consume()
+            }
+            continue
+        }
+
         if (IDENTIFIER.test(character)) {
             let value = ''
             while (offset < source.length) {

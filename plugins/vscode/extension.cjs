@@ -3,10 +3,59 @@
 const path = require('node:path')
 const service = require('./language-service.cjs')
 
+function createLanguageConfiguration() {
+    return {
+        comments: {
+            // The string form is supported by the VS Code language configuration API
+            // and enables both Toggle Line Comment and native comment continuation.
+            lineComment: '#',
+        },
+        brackets: [
+            ['{', '}'],
+        ],
+        autoClosingPairs: [
+            { open: '{', close: '}' },
+            { open: '`', close: '`', notIn: ['string', 'comment'] },
+        ],
+        surroundingPairs: [
+            ['{', '}'],
+            ['`', '`'],
+        ],
+        indentationRules: {
+            increaseIndentPattern: /^.*\{\s*$/,
+            decreaseIndentPattern: /^\s*\}/,
+        },
+    }
+}
+
 function activate(context) {
     const vscode = require('vscode')
+    const output = vscode.window.createOutputChannel('Larch')
+    context.subscriptions.push(output)
+
+    try {
+        context.subscriptions.push(vscode.languages.setLanguageConfiguration(
+            'larch',
+            createLanguageConfiguration(),
+        ))
+    } catch (error) {
+        // A language-configuration problem must not take down the extension host.
+        // Keep the language providers available and leave a useful diagnostic.
+        output.appendLine(`[activation] Could not register editor configuration: ${error?.stack || error}`)
+    }
     let cached = null
     const discoveredCache = new Map()
+
+    function safeProvider(name, fallback, handler) {
+        return (...args) => {
+            try {
+                return handler(...args)
+            } catch (error) {
+                output.appendLine(`[${name}] ${error?.stack || error}`)
+                return fallback
+            }
+        }
+    }
 
     context.subscriptions.push(vscode.commands.registerCommand('larch.openLocation', async (filePath, line, column) => {
         if (typeof filePath !== 'string' || !path.isAbsolute(filePath)
@@ -137,12 +186,12 @@ function activate(context) {
 
     context.subscriptions.push(vscode.languages.registerCompletionItemProvider(
         selector,
-        { provideCompletionItems: completionProvider },
+        { provideCompletionItems: safeProvider('completion', [], completionProvider) },
         '.', ' ',
     ))
 
     context.subscriptions.push(vscode.languages.registerHoverProvider(selector, {
-        provideHover(document, position) {
+        provideHover: safeProvider('hover', null, (document, position) => {
             const index = getIndex(document)
             const offset = document.offsetAt(position)
             const documentation = service.findHoverDocumentation(index, document.uri.fsPath, offset)
@@ -151,11 +200,11 @@ function activate(context) {
             markdown.appendMarkdown(`**${documentation.type} ${documentation.name}**\n\n`)
             markdown.appendMarkdown(documentation.content)
             return new vscode.Hover(markdown)
-        },
+        }),
     }))
 
     context.subscriptions.push(vscode.languages.registerDefinitionProvider(selector, {
-        provideDefinition(document, position) {
+        provideDefinition: safeProvider('definition', null, (document, position) => {
             const index = getIndex(document)
             // `use a.b.Component` is exposed as one whole-path document link
             // below. Returning a definition for each word segment here makes
@@ -167,11 +216,11 @@ function activate(context) {
             if (!definition) return null
             const uri = vscode.Uri.file(definition.filePath)
             return new vscode.Location(uri, new vscode.Position(definition.line, definition.column))
-        },
+        }),
     }))
 
     context.subscriptions.push(vscode.languages.registerDocumentLinkProvider(selector, {
-        provideDocumentLinks(document) {
+        provideDocumentLinks: safeProvider('document links', [], (document) => {
             const index = getIndex(document)
             const module = index.modulesByFile.get(path.resolve(document.uri.fsPath))
             if (!module) return []
@@ -198,8 +247,10 @@ function activate(context) {
             })
 
             return [...importLinks, ...useLinks]
-        },
+        }),
     }))
+
+    output.appendLine('Larch language support activated.')
 
     context.subscriptions.push(vscode.workspace.onDidChangeTextDocument((event) => {
         if (event.document.languageId === 'larch') cached = null
@@ -226,4 +277,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate }
+module.exports = { activate, deactivate, createLanguageConfiguration }
