@@ -130,15 +130,18 @@ class Parser {
 
         while (!this.at_end()) {
             const start = this.position
+            const errors_before = this.larch.errors.length
             const declaration = this.parse_module_declaration(context)
 
             if (declaration) {
                 context.declarations.push(declaration)
+            } else if (this.larch.errors.length > errors_before) {
+                this.synchronize_after_error(start, ['doc', 'type', 'comp', 'import'])
             }
 
             if (this.position === start) {
                 this.report(this.peek(), 'Unexpected token at module scope.')
-                this.advance()
+                this.synchronize_after_error(start, ['doc', 'type', 'comp', 'import'])
             }
         }
 
@@ -169,7 +172,6 @@ class Parser {
         }
 
         this.report(token, `Declaration "${token.lexeme}" is not allowed at module scope.`)
-        this.advance()
         return null
     }
 
@@ -218,6 +220,7 @@ class Parser {
 
             while (!this.at_end() && !this.check(TokenType.CloseBrace)) {
                 const child_start = this.position
+                const errors_before = this.larch.errors.length
                 let child: Declaration | null = null
 
                 if (this.is_keyword('when')) {
@@ -226,11 +229,12 @@ class Parser {
                     child = this.parse_requirement(context)
                 } else {
                     this.report(this.peek(), 'Only req and when declarations are allowed inside type bodies.')
-                    this.skip_invalid_type_declaration()
                 }
 
                 if (child) {
                     context.declarations.push(child)
+                } else if (this.larch.errors.length > errors_before) {
+                    this.synchronize_after_error(child_start, ['req', 'when'])
                 }
 
                 if (this.position === child_start) {
@@ -243,44 +247,6 @@ class Parser {
 
         declaration.tokens = this.module.tokens.slice(start, this.position)
         return declaration
-    }
-
-    /**
-     * Skips a declaration that is not permitted inside a type body.
-     * Component declarations have a brace-delimited body, so skip the whole
-     * declaration instead of letting its closing brace terminate the type.
-     */
-    private skip_invalid_type_declaration(): void {
-        if (!this.is_keyword('comp')) {
-            this.advance()
-            return
-        }
-
-        this.advance() // comp
-
-        while (
-            !this.at_end() &&
-            !this.check(TokenType.OpenBrace) &&
-            !this.check(TokenType.CloseBrace) &&
-            !this.is_keyword('req') &&
-            !this.is_keyword('when')
-        ) {
-            this.advance()
-        }
-
-        if (!this.match(TokenType.OpenBrace)) {
-            return
-        }
-
-        let depth = 1
-        while (!this.at_end() && depth > 0) {
-            const token = this.advance()
-            if (token?.type === TokenType.OpenBrace) {
-                depth++
-            } else if (token?.type === TokenType.CloseBrace) {
-                depth--
-            }
-        }
     }
 
     private parse_component(parent_context: ParseContext): Declaration | null {
@@ -347,6 +313,7 @@ class Parser {
 
         while (!this.at_end() && !this.check(TokenType.CloseBrace)) {
             const child_start = this.position
+            const errors_before = this.larch.errors.length
             let child: Declaration | null = null
 
             if (this.is_keyword('doc')) {
@@ -363,11 +330,12 @@ class Parser {
                 child = this.parse_component(context)
             } else {
                 this.report(this.peek(), 'Only trait, req, use, when, comp and doc declarations are allowed inside component bodies.')
-                this.advance()
             }
 
             if (child) {
                 context.declarations.push(child)
+            } else if (this.larch.errors.length > errors_before) {
+                this.synchronize_after_error(child_start, ['doc', 'trait', 'req', 'use', 'when', 'comp'])
             }
 
             if (this.position === child_start) {
@@ -584,17 +552,19 @@ class Parser {
 
         while (!this.at_end() && !this.check(TokenType.CloseBrace)) {
             const child_start = this.position
+            const errors_before = this.larch.errors.length
             let child: Declaration | null = null
 
             if (this.is_keyword('req')) {
                 child = this.parse_requirement(when_context)
             } else {
                 this.report(this.peek(), 'Only req declarations are allowed inside when bodies.')
-                this.advance()
             }
 
             if (child) {
                 when_context.declarations.push(child)
+            } else if (this.larch.errors.length > errors_before) {
+                this.synchronize_after_error(child_start, ['req'])
             }
 
             if (this.position === child_start) {
@@ -605,6 +575,77 @@ class Parser {
         this.expect(TokenType.CloseBrace, 'Expected "}" to close the when body.')
         declaration.tokens = this.module.tokens.slice(start, this.position)
         return declaration
+    }
+
+    /**
+     * Recover after an invalid declaration without producing one diagnostic
+     * for every token that belongs to the same malformed statement.
+     *
+     * The rest of the starting line is ignored. If a body block appears
+     * before the next declaration valid in the current scope, the complete
+     * balanced block is skipped as part of the malformed declaration.
+     */
+    private synchronize_after_error(start_position: number, valid_declarations: readonly string[]): void {
+        const start_token = this.module.tokens[start_position]
+        if (!start_token) {
+            return
+        }
+
+        this.position = start_position
+
+        // First discard the entire line containing the invalid declaration.
+        while (!this.at_end()) {
+            const token = this.peek()!
+            if (token.line !== start_token.line) {
+                break
+            }
+
+            if (token.type === TokenType.OpenBrace) {
+                this.skip_balanced_block()
+                return
+            }
+
+            this.advance()
+        }
+
+        // A malformed declaration may put its opening brace on the next
+        // line. Look ahead only until a valid declaration or the enclosing
+        // body's closing brace is found.
+        while (!this.at_end()) {
+            const token = this.peek()!
+
+            if (token.type === TokenType.CloseBrace) {
+                return
+            }
+
+            if (token.type === TokenType.Keyword && valid_declarations.includes(token.lexeme)) {
+                return
+            }
+
+            if (token.type === TokenType.OpenBrace) {
+                this.skip_balanced_block()
+                return
+            }
+
+            this.advance()
+        }
+    }
+
+    /** Skips a complete brace-delimited block, including nested blocks. */
+    private skip_balanced_block(): void {
+        if (!this.match(TokenType.OpenBrace)) {
+            return
+        }
+
+        let depth = 1
+        while (!this.at_end() && depth > 0) {
+            const token = this.advance()
+            if (token?.type === TokenType.OpenBrace) {
+                depth++
+            } else if (token?.type === TokenType.CloseBrace) {
+                depth--
+            }
+        }
     }
 
     private parse_import(): Declaration | null {

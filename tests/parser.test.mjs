@@ -228,11 +228,20 @@ test('searches include_paths after the current directory', () => {
     }
 })
 
-test('rejects declarations that are invalid in the current syntactic scope', () => {
-    withProject('trait Outside comp A { when x { comp Invalid {} } }', (larch) => {
-        assert.ok(larch.errors.length >= 3)
+test('reports invalid declarations in each syntactic scope without cascading token errors', () => {
+    withProject(`
+trait Outside
+comp A {
+    when x {
+        comp Invalid {}
+    }
+}
+`, (larch) => {
+        assert.equal(larch.errors.length, 2)
         assert.ok(larch.errors.some(({ error }) => /not allowed at module scope/.test(error)))
         assert.ok(larch.errors.some(({ error }) => /Only req declarations are allowed inside when/.test(error)))
+        assert.ok(larch.components.A)
+        assert.equal(larch.components['A.Invalid'], undefined)
     })
 })
 
@@ -244,5 +253,80 @@ test('reports malformed declarations and unresolved modules or components', () =
 
     withProject('comp Broken : { }', (larch) => {
         assert.ok(larch.errors.some(({ error }) => /Expected a component type/.test(error)))
+    })
+})
+
+test('recovers from an invalid module declaration by skipping the rest of its line and body', () => {
+    const source = `
+com p auth {
+  use lib.tokens.access_token
+  use lib.tokens.refresh_token
+
+  when low-ttl {
+    req another-requirement
+  }
+}
+
+comp ValidAuthentication {}
+`
+
+    withProject(source, (larch) => {
+        assert.equal(larch.errors.length, 1)
+        assert.match(larch.errors[0].error, /Declaration "com" is not allowed at module scope/)
+        assert.ok(larch.components.ValidAuthentication)
+        assert.equal(larch.components.auth, undefined)
+        assert.equal(larch.components['lib.tokens.access_token'], undefined)
+    })
+})
+
+test('recovers from an invalid nested component declaration and preserves following siblings', () => {
+    const source = `
+comp Architecture {
+  com p InvalidSubsystem {
+    comp MustBeSkipped {}
+    when active {
+      req Available
+    }
+  }
+
+  comp ValidSubsystem {}
+}
+`
+
+    withProject(source, (larch) => {
+        assert.equal(larch.errors.length, 1)
+        assert.match(larch.errors[0].error, /Only trait, req, use, when, comp and doc declarations are allowed inside component bodies/)
+        assert.equal(larch.components['Architecture.InvalidSubsystem'], undefined)
+        assert.equal(larch.components['Architecture.InvalidSubsystem.MustBeSkipped'], undefined)
+        assert.ok(larch.components['Architecture.ValidSubsystem'])
+        assert.deepEqual(larch.components.Architecture.declarations.map(({ name }) => name), ['ValidSubsystem'])
+    })
+})
+
+test('recovers when an invalid declaration body starts on the following line', () => {
+    const source = `
+com p invalid
+{
+  comp HiddenSubsystem {}
+  when active {
+    req Available
+  }
+}
+
+comp VisibleSubsystem {}
+`
+
+    withProject(source, (larch) => {
+        assert.equal(larch.errors.length, 1)
+        assert.ok(larch.components.VisibleSubsystem)
+        assert.equal(larch.components.HiddenSubsystem, undefined)
+    })
+})
+
+test('skips only the invalid line when no body follows', () => {
+    withProject('garbage tokens on this line\ncomp NextDeclaration {}', (larch) => {
+        assert.equal(larch.errors.length, 1)
+        assert.match(larch.errors[0].error, /Declaration "garbage" is not allowed at module scope/)
+        assert.ok(larch.components.NextDeclaration)
     })
 })
