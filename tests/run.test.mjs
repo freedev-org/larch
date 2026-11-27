@@ -62,6 +62,40 @@ test('applies component requirements to descendants and cascades them through th
     })
 })
 
+test('component requirements flow only to descendants, never back to their owner', () => {
+    withProject(`
+        comp computing-system {
+            req powered
+            comp processor {
+                trait powered
+                req cache-coherent
+                comp l2-cache {
+                    trait powered
+                    trait cache-coherent
+                }
+            }
+        }
+    `, (larch) => {
+        // Neither the system nor the processor needs to provide its own reqs.
+        // The L2 cache, as a descendant, must provide both inherited traits.
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+
+    withProject(`
+        comp computing-system {
+            comp processor {
+                req cache-coherent
+            }
+        }
+    `, (larch) => {
+        // A req with no descendants is a constraint declaration, not a
+        // self-requirement on the component that declares it.
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+})
+
 test('treats traits joined with OR as alternative ways to satisfy one requirement', () => {
     withProject(`
         comp control-bus {

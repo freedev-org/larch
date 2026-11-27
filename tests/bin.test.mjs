@@ -1,0 +1,198 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const project_root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const binary = path.join(project_root, 'dist', 'bin.js')
+
+function create_project() {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'larch-cli-test-'))
+    return {
+        directory,
+        write(relative_path, source) {
+            const target = path.join(directory, relative_path)
+            fs.mkdirSync(path.dirname(target), { recursive: true })
+            fs.writeFileSync(target, source, 'utf8')
+            return target
+        },
+        cleanup() {
+            fs.rmSync(directory, { recursive: true, force: true })
+        },
+    }
+}
+
+function run_cli(args, cwd, extra_env = {}) {
+    const env = { ...process.env, ...extra_env }
+    delete env.NO_COLOR
+    delete env.FORCE_COLOR
+
+    return spawnSync(process.execPath, [binary, ...args], {
+        cwd,
+        env,
+        encoding: 'utf8',
+    })
+}
+
+test('prints concise help with author, license, and repository metadata', () => {
+    const result = run_cli(['--help'], project_root)
+    assert.equal(result.status, 0)
+    assert.match(result.stdout, /Usage: larch \[options\] <module>/)
+    assert.match(result.stdout, /Luiz Felipe Silva <silva97@freedev\.com\.br>/)
+    assert.match(result.stdout, /License: MIT/)
+    assert.match(result.stdout, /https:\/\/github\.com\/freedev-org\/larch/)
+    assert.match(result.stdout, /--include-path PATH/)
+})
+
+test('runs correctly when invoked through a Unix-style package-bin symlink', (context) => {
+    if (process.platform === 'win32') {
+        context.skip('npm uses command shims instead of Unix symlinks on Windows')
+        return
+    }
+
+    const project = create_project()
+    try {
+        const bin_directory = path.join(project.directory, 'node_modules', '.bin')
+        fs.mkdirSync(bin_directory, { recursive: true })
+        fs.symlinkSync(binary, path.join(bin_directory, 'larch'))
+
+        const result = spawnSync(process.execPath, [path.join(bin_directory, 'larch'), '--version'], {
+            cwd: project.directory,
+            encoding: 'utf8',
+        })
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, /^larch 0\.1\.0\s*$/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('prints the package version', () => {
+    const result = run_cli(['--version'], project_root)
+    assert.equal(result.status, 0)
+    assert.match(result.stdout, /^larch 0\.1\.0\s*$/)
+})
+
+test('accepts a valid architecture file and supports quiet mode', () => {
+    const project = create_project()
+    try {
+        project.write('system.larch', `
+            comp compute-rack {
+                req powered
+                comp processor { trait powered }
+            }
+        `)
+
+        const result = run_cli(['--quiet', 'system.larch'], project.directory)
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(result.stdout, '')
+        assert.equal(result.stderr, '')
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('reports every semantic error, source excerpts, and the error count as exit status', () => {
+    const project = create_project()
+    try {
+        project.write('main.larch', [
+            'comp compute-rack {',
+            '  req powered',
+            '  comp processor {}',
+            '  comp storage-array {}',
+            '}',
+        ].join('\n'))
+
+        const result = run_cli(['--no-color', 'main.larch'], project.directory)
+        assert.equal(result.status, 2)
+        assert.match(result.stderr, /main\.larch:3:8: Component/)
+        assert.match(result.stderr, /3 \|   comp processor \{\}/)
+        assert.match(result.stderr, /4 \|   comp storage-array \{\}/)
+        assert.match(result.stderr, /2 errors found\./)
+        assert.doesNotMatch(result.stderr, /\u001b\[/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('enables colored diagnostics by default and disables them with -C', () => {
+    const project = create_project()
+    try {
+        project.write('main.larch', 'comp rack { req powered comp processor {} }')
+
+        const colored = run_cli(['main.larch'], project.directory)
+        assert.equal(colored.status, 1)
+        assert.match(colored.stderr, /\u001b\[/)
+
+        const plain = run_cli(['-C', 'main.larch'], project.directory)
+        assert.equal(plain.status, 1)
+        assert.doesNotMatch(plain.stderr, /\u001b\[/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('resolves imported modules using a repeated -I/--include-path option', () => {
+    const project = create_project()
+    try {
+        const include_path = path.join(project.directory, 'library')
+        fs.mkdirSync(path.join(include_path, 'shared'), { recursive: true })
+        fs.writeFileSync(
+            path.join(include_path, 'shared', 'types.larch'),
+            'type Electrical { req powered }',
+            'utf8',
+        )
+        project.write('main.larch', [
+            'import shared.types',
+            'comp controller : Electrical { trait powered }',
+        ].join('\n'))
+
+        const result = run_cli(['-I', include_path, '--include-path', include_path, 'main.larch'], project.directory)
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, /No errors found/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('accepts dotted module names as the entry point', () => {
+    const project = create_project()
+    try {
+        project.write('architecture/network/main.larch', 'comp network-fabric {}')
+        const result = run_cli(['--quiet', 'architecture.network.main'], project.directory)
+        assert.equal(result.status, 0, result.stderr)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('verbose mode describes the compilation and semantic stages', () => {
+    const project = create_project()
+    try {
+        project.write('main.larch', 'comp network-fabric {}')
+        const result = run_cli(['--verbose', 'main.larch'], project.directory)
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, /Compiling main\.larch/)
+        assert.match(result.stdout, /Loaded 1 module\(s\)/)
+        assert.match(result.stdout, /Running semantic analysis/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('rejects unknown options, missing modules, and extra positional arguments', () => {
+    const unknown = run_cli(['--mystery'], project_root)
+    assert.equal(unknown.status, 2)
+    assert.match(unknown.stderr, /Unknown option: --mystery/)
+
+    const missing = run_cli([], project_root)
+    assert.equal(missing.status, 2)
+    assert.match(missing.stderr, /Missing required <module>/)
+
+    const extra = run_cli(['one.larch', 'two.larch'], project_root)
+    assert.equal(extra.status, 2)
+    assert.match(extra.stderr, /Unexpected argument: two\.larch/)
+})
