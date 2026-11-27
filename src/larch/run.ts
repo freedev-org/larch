@@ -134,8 +134,10 @@ function validate_component(
         )
     }
 
-    // Only direct `req` declarations in this component establish cascading
-    // constraints for its descendants. Its `when` clauses were checked above.
+    // A component's own `req` declarations constrain only its descendants.
+    // They are deliberately not included in `effective_requirements` above,
+    // so a child can never impose requirements on its parent.
+    // The inherited requirements continue cascading through every level.
     const descendant_requirements = unique_requirements([
         ...inherited_requirements,
         ...component.requirements,

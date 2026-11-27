@@ -7,12 +7,13 @@
   "main": "./dist/larch.js",
   "types": "./dist/larch.d.ts",
   "bin": {
-    "larch": "./src/bin.js"
+    "larch": "./dist/bin.js"
   },
   "scripts": {
     "build": "tsc",
-    "start": "node ./dist/bin.js",
-    "test": "npm run build && node --test"
+    "start": "npm run build && node ./dist/bin.js",
+    "test": "npm run build && node --test",
+    "prepack": "npm run build"
   },
   "repository": {
     "type": "git",
@@ -27,5 +28,10 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
-  }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ]
 }
