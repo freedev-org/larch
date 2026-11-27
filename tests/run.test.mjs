@@ -1,0 +1,262 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { larch_compile, larch_run } from '../dist/larch.js'
+
+function withProject(source, callback, config = { include_paths: [] }) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'larch-run-test-'))
+    const mainPath = path.join(directory, 'main.larch')
+    fs.writeFileSync(mainPath, source, 'utf8')
+
+    const previousDirectory = process.cwd()
+    process.chdir(directory)
+
+    try {
+        const larch = larch_compile(mainPath, config)
+        assert.deepEqual(larch.errors, [], 'the fixture must compile before semantic execution')
+        return callback(larch, directory)
+    } finally {
+        process.chdir(previousDirectory)
+        fs.rmSync(directory, { recursive: true, force: true })
+    }
+}
+
+function semantic_errors(larch) {
+    return larch.errors.filter(({ phase }) => phase === 'semantic')
+}
+
+test('applies component requirements to descendants and cascades them through the hierarchy', () => {
+    withProject(`
+        comp compute-rack {
+            req powered or solar-powered
+            req shock-resistant
+
+            comp processor {
+                trait powered
+                req cache-coherent
+
+                comp l2-cache {
+                    trait shock-resistant
+                    trait cache-coherent
+                }
+            }
+
+            comp storage-array {
+                trait solar-powered
+                trait shock-resistant
+            }
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+
+        assert.equal(errors.length, 2)
+        assert.match(errors[0].error, /compute-rack\.processor/)
+        assert.match(errors[0].error, /shock-resistant/)
+        assert.match(errors[1].error, /compute-rack\.processor\.l2-cache/)
+        assert.match(errors[1].error, /powered or solar-powered/)
+        assert.ok(!errors.some(({ error }) => /storage-array/.test(error)))
+    })
+})
+
+test('treats traits joined with OR as alternative ways to satisfy one requirement', () => {
+    withProject(`
+        comp control-bus {
+            req spi or i2c or uart
+            comp controller {
+                trait i2c
+            }
+            comp telemetry-unit {
+                trait uart
+            }
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+})
+
+test('validates type requirements and gives AND higher precedence than OR', () => {
+    withProject(`
+        type compute-unit {
+            req executable
+            when multiprocessor or ecc and vectorized {
+                req schedulable
+            }
+        }
+
+        comp processor-a : compute-unit {
+            trait executable
+            trait multiprocessor
+        }
+
+        comp processor-b : compute-unit {
+            trait executable
+            trait vectorized
+            trait schedulable
+        }
+
+        comp processor-c : compute-unit {
+            trait executable
+            trait vectorized
+        }
+
+        comp processor-d : compute-unit {
+            trait multiprocessor
+            trait ecc
+            trait schedulable
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 2)
+        assert.match(errors[0].error, /processor-a/)
+        assert.match(errors[0].error, /schedulable/)
+        assert.match(errors[1].error, /processor-d/)
+        assert.match(errors[1].error, /executable/)
+        assert.ok(!errors.some(({ error }) => /processor-b|processor-c/.test(error)))
+    })
+})
+
+test('evaluates component when conditions against that component, not its children', () => {
+    withProject(`
+        comp accelerator-subsystem {
+            trait hardware-accelerated
+            trait active-cooling
+            when hardware-accelerated or low-latency {
+                req active-cooling
+            }
+            comp gpu {}
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+
+    withProject(`
+        comp accelerator-subsystem {
+            trait hardware-accelerated
+            when hardware-accelerated or low-latency {
+                req active-cooling
+            }
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), false)
+        assert.equal(semantic_errors(larch).length, 1)
+        assert.match(semantic_errors(larch)[0].error, /accelerator-subsystem/)
+        assert.match(semantic_errors(larch)[0].error, /active-cooling/)
+    })
+
+    withProject(`
+        comp general-purpose-subsystem {
+            trait general-purpose
+            when hardware-accelerated or low-latency {
+                req active-cooling
+            }
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+})
+
+test('continues semantic analysis and reports every component with missing traits', () => {
+    withProject(`
+        comp network-fabric {
+            req connected
+            comp router-a {}
+            comp router-b {
+                trait connected
+            }
+            comp router-c {}
+            comp switch-d {}
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 3)
+        assert.ok(errors.some(({ error }) => /router-a/.test(error)))
+        assert.ok(errors.some(({ error }) => /router-c/.test(error)))
+        assert.ok(errors.some(({ error }) => /switch-d/.test(error)))
+        assert.ok(!errors.some(({ error }) => /router-b/.test(error)))
+    })
+})
+
+test('reports a component whose declared type does not exist', () => {
+    withProject('comp unknown-device : MissingType {}', (larch) => {
+        assert.equal(larch_run(larch), false)
+        assert.equal(semantic_errors(larch).length, 1)
+        assert.match(semantic_errors(larch)[0].error, /Type "MissingType".*was not declared/)
+    })
+})
+
+test('resolves and validates a type imported by a component module', () => {
+    withProject('', (initial, directory) => {
+        fs.mkdirSync(path.join(directory, 'hardware'), { recursive: true })
+        fs.writeFileSync(
+            path.join(directory, 'hardware', 'types.larch'),
+            'type ProcessingElement { req executable }',
+            'utf8',
+        )
+        fs.writeFileSync(
+            path.join(directory, 'hardware', 'devices.larch'),
+            'import hardware.types comp dsp : ProcessingElement { trait executable }',
+            'utf8',
+        )
+        fs.writeFileSync(path.join(directory, 'main.larch'), 'import hardware.devices', 'utf8')
+
+        const larch = larch_compile(path.join(directory, 'main.larch'))
+        assert.deepEqual(larch.errors, [])
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+})
+
+test('applies inherited requirements to components referenced with use', () => {
+    withProject(`
+        comp SharedProcessor {
+            trait executable
+        }
+
+        comp compute-cluster {
+            req executable
+            use SharedProcessor
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+
+    withProject(`
+        comp SharedProcessor {}
+        comp compute-cluster {
+            req executable
+            use SharedProcessor
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), false)
+        assert.ok(semantic_errors(larch).some(({ error }) => /compute-cluster\.SharedProcessor/.test(error)))
+    })
+})
+
+test('reports cyclic component composition instead of recursing indefinitely', () => {
+    withProject('comp subsystem-a { use subsystem-b } comp subsystem-b { use subsystem-a }', (larch) => {
+        assert.equal(larch_run(larch), false)
+        assert.equal(semantic_errors(larch).length, 1)
+        assert.match(semantic_errors(larch)[0].error, /Cyclic component composition detected/)
+    })
+})
+
+test('replaces previous semantic diagnostics when the same model is run again', () => {
+    withProject('comp network-card {} comp network { req connected use network-card }', (larch) => {
+        assert.equal(larch_run(larch), false)
+        const first_run_errors = semantic_errors(larch)
+        assert.equal(first_run_errors.length, 1)
+
+        assert.equal(larch_run(larch), false)
+        assert.equal(semantic_errors(larch).length, 1)
+    })
+})

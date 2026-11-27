@@ -26,30 +26,30 @@ function withProject(source, callback, config = { include_paths: [] }) {
 
 test('parses types, components, traits, requirements and nested conditions', () => {
     const source = `
-        doc \`Root component documentation\` comp Root : Widget {
+        doc \`Root component documentation\` comp Root : ComputeUnit {
             trait Runnable
             req Build or Deploy
             when fast and safe or tested {
                 req Log or Monitor
             }
             comp Child {
-                trait NestedTrait
+                trait SubcomponentTrait
             }
         }
 
-        doc type Widget \`Widget type documentation\`
-        type Widget {
+        doc type ComputeUnit \`ComputeUnit type documentation\`
+        type ComputeUnit {
             when configured {
                 req Configured
             }
             req Typed
         }
 
-        doc \`Button documentation\` comp Button : Widget {
-            doc \`Click trait documentation\` trait Click
-            req Accessible or Focusable
-            when enabled or visible {
-                req Renderable
+        doc \`Storage-controller documentation\` comp StorageController : ComputeUnit {
+            doc \`HighAvailability trait documentation\` trait HighAvailability
+            req ErrorCorrecting or HotSwappable
+            when redundant or fault-tolerant {
+                req Schedulable
             }
         }
     `
@@ -62,10 +62,10 @@ test('parses types, components, traits, requirements and nested conditions', () 
         const root = larch.components.Root
         assert.ok(root)
         assert.equal(root.name, 'Root')
-        assert.equal(root.type, 'Widget')
+        assert.equal(root.type, 'ComputeUnit')
         assert.equal(root.parent, null)
         assert.deepEqual(root.traits, ['Runnable'])
-        assert.deepEqual(root.requirements, [['Build', 'Deploy'], ['Log', 'Monitor']])
+        assert.deepEqual(root.requirements, [['Build', 'Deploy']])
 
         assert.deepEqual(root.conditions[0].traits, ['fast', 'safe', 'tested'])
         assert.deepEqual(root.conditions[0].operators, ['and', 'or'])
@@ -74,29 +74,29 @@ test('parses types, components, traits, requirements and nested conditions', () 
         const child = larch.components['Root.Child']
         assert.ok(child)
         assert.equal(child.parent, root)
-        assert.deepEqual(child.traits, ['NestedTrait'])
+        assert.deepEqual(child.traits, ['SubcomponentTrait'])
 
-        const widget = larch.types.Widget
-        assert.ok(widget)
-        assert.deepEqual(widget.requirements, [['Configured'], ['Typed']])
-        assert.deepEqual(widget.conditions[0].traits, ['configured'])
-        assert.deepEqual(widget.conditions[0].requirements, [['Configured']])
+        const compute_unit = larch.types.ComputeUnit
+        assert.ok(compute_unit)
+        assert.deepEqual(compute_unit.requirements, [['Typed']])
+        assert.deepEqual(compute_unit.conditions[0].traits, ['configured'])
+        assert.deepEqual(compute_unit.conditions[0].requirements, [['Configured']])
 
-        const button = larch.components.Button
-        assert.ok(button)
-        assert.equal(button.parent, null)
-        assert.equal(button.type, 'Widget')
-        assert.deepEqual(button.traits, ['Click'])
-        assert.deepEqual(button.requirements, [['Accessible', 'Focusable'], ['Renderable']])
-        assert.deepEqual(button.conditions[0].traits, ['enabled', 'visible'])
-        assert.deepEqual(button.conditions[0].operators, ['or'])
-        assert.deepEqual(button.conditions[0].requirements, [['Renderable']])
+        const storage_controller = larch.components.StorageController
+        assert.ok(storage_controller)
+        assert.equal(storage_controller.parent, null)
+        assert.equal(storage_controller.type, 'ComputeUnit')
+        assert.deepEqual(storage_controller.traits, ['HighAvailability'])
+        assert.deepEqual(storage_controller.requirements, [['ErrorCorrecting', 'HotSwappable']])
+        assert.deepEqual(storage_controller.conditions[0].traits, ['redundant', 'fault-tolerant'])
+        assert.deepEqual(storage_controller.conditions[0].operators, ['or'])
+        assert.deepEqual(storage_controller.conditions[0].requirements, [['Schedulable']])
 
         assert.equal(larch.documentations['component:Root'].content, 'Root component documentation')
-        assert.equal(larch.documentations['type:Widget'].type, DocumentationType.Type)
-        assert.equal(larch.documentations['type:Widget'].content, 'Widget type documentation')
-        assert.equal(larch.documentations['component:Button'].content, 'Button documentation')
-        assert.equal(larch.documentations['trait:Click'].content, 'Click trait documentation')
+        assert.equal(larch.documentations['type:ComputeUnit'].type, DocumentationType.Type)
+        assert.equal(larch.documentations['type:ComputeUnit'].content, 'ComputeUnit type documentation')
+        assert.equal(larch.documentations['component:StorageController'].content, 'Storage-controller documentation')
+        assert.equal(larch.documentations['trait:HighAvailability'].content, 'HighAvailability trait documentation')
 
         assert.deepEqual(root.declarations.map(({ type }) => type), [
             DeclarationType.Trait,
@@ -110,12 +110,12 @@ test('parses types, components, traits, requirements and nested conditions', () 
 })
 
 test('allows only req and when declarations inside type bodies', () => {
-    withProject('type Container { comp Item { trait Nested } when enabled { req Ready } req Available } comp Standalone {}', (larch) => {
+    withProject('type ComputeRack { comp ProcessorNode { trait Subcomponent } when redundant { req Ready } req Available } comp ExternalProcessor {}', (larch) => {
         assert.ok(larch.errors.some(({ error }) => /Only req and when declarations are allowed inside type bodies/.test(error)))
-        assert.deepEqual(larch.types.Container.requirements, [['Ready'], ['Available']])
-        assert.deepEqual(larch.types.Container.conditions[0].requirements, [['Ready']])
-        assert.equal(larch.components.Item, undefined)
-        assert.ok(larch.components.Standalone)
+        assert.deepEqual(larch.types.ComputeRack.requirements, [['Available']])
+        assert.deepEqual(larch.types.ComputeRack.conditions[0].requirements, [['Ready']])
+        assert.equal(larch.components.ProcessorNode, undefined)
+        assert.ok(larch.components.ExternalProcessor)
     })
 })
 
@@ -127,12 +127,12 @@ test('rejects documentation declarations inside type bodies', () => {
 })
 
 test('supports components declared at module scope and nested in other components', () => {
-    withProject('comp Container { comp Item {} } comp Standalone {}', (larch) => {
+    withProject('comp ComputeRack { comp ProcessorNode {} } comp ExternalProcessor {}', (larch) => {
         assert.deepEqual(larch.errors, [])
-        assert.ok(larch.components.Standalone)
-        assert.equal(larch.components.Standalone.parent, null)
-        assert.ok(larch.components['Container.Item'])
-        assert.equal(larch.components['Container.Item'].parent, larch.components.Container)
+        assert.ok(larch.components.ExternalProcessor)
+        assert.equal(larch.components.ExternalProcessor.parent, null)
+        assert.ok(larch.components['ComputeRack.ProcessorNode'])
+        assert.equal(larch.components['ComputeRack.ProcessorNode'].parent, larch.components.ComputeRack)
     })
 })
 
@@ -174,33 +174,33 @@ test('resolves local use declarations even when the target component appears lat
 test('loads imported modules recursively and imports a module only once', () => {
     withProject('', (larch, directory) => {
         fs.mkdirSync(path.join(directory, 'lib'), { recursive: true })
-        fs.writeFileSync(path.join(directory, 'lib', 'widgets.larch'), 'import lib.helpers comp External {}', 'utf8')
-        fs.writeFileSync(path.join(directory, 'lib', 'helpers.larch'), 'import lib.widgets comp Helper { use lib.widgets.External }', 'utf8')
+        fs.writeFileSync(path.join(directory, 'lib', 'subsystems.larch'), 'import lib.helpers comp External {}', 'utf8')
+        fs.writeFileSync(path.join(directory, 'lib', 'helpers.larch'), 'import lib.subsystems comp Helper { use lib.subsystems.External }', 'utf8')
         fs.writeFileSync(path.join(directory, 'main.larch'), `
-            comp App {
-                use lib.widgets.External
-                use lib.widgets.External
+            comp DataAcquisitionSystem {
+                use lib.subsystems.External
+                use lib.subsystems.External
             }
-            import lib.widgets
-            import lib.widgets
+            import lib.subsystems
+            import lib.subsystems
         `, 'utf8')
 
         // Recompile after the fixture modules have been created.
         const mainPath = path.join(directory, 'main.larch')
         const imported = larch_compile(mainPath)
         assert.deepEqual(imported.errors, [])
-        assert.ok(imported.modules['lib.widgets'])
+        assert.ok(imported.modules['lib.subsystems'])
         assert.ok(imported.modules['lib.helpers'])
-        assert.ok(imported.components['lib.widgets.External'])
+        assert.ok(imported.components['lib.subsystems.External'])
         assert.ok(imported.components['lib.helpers.Helper'])
-        assert.equal(imported.components['lib.helpers.Helper'].declarations[0].component, imported.components['lib.widgets.External'])
-        assert.equal(imported.modules['lib.widgets'].declarations.filter(({ type }) => type === DeclarationType.Import).length, 1)
+        assert.equal(imported.components['lib.helpers.Helper'].declarations[0].component, imported.components['lib.subsystems.External'])
+        assert.equal(imported.modules['lib.subsystems'].declarations.filter(({ type }) => type === DeclarationType.Import).length, 1)
         assert.equal(imported.modules['lib.helpers'].declarations.filter(({ type }) => type === DeclarationType.Import).length, 0)
 
-        const app = imported.components.App
-        assert.equal(app.declarations.length, 2)
-        assert.ok(app.declarations.every((declaration) => declaration.type === DeclarationType.Component))
-        assert.ok(app.declarations.every((declaration) => declaration.component === imported.components['lib.widgets.External']))
+        const acquisition_system = imported.components.DataAcquisitionSystem
+        assert.equal(acquisition_system.declarations.length, 2)
+        assert.ok(acquisition_system.declarations.every((declaration) => declaration.type === DeclarationType.Component))
+        assert.ok(acquisition_system.declarations.every((declaration) => declaration.component === imported.components['lib.subsystems.External']))
         assert.equal(Object.keys(imported.modules).length, 3)
         assert.ok(imported.modules['<main>'])
     })
