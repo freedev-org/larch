@@ -1,5 +1,5 @@
-import { Larch } from '../types.js'
+import { Larch, Module } from '../types.js'
 
-export function larch_parser(module: Larch): boolean {
+export function larch_parser(larch: Larch, module: Module): boolean {
     return true
 }

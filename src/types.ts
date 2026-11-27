@@ -1,3 +1,5 @@
+import { FileBuffered } from './rbuf.js'
+
 export enum TokenType {
     String,
     Identifier,
@@ -54,19 +56,29 @@ export interface Documentation {
     content: string
 }
 
+export interface Module {
+    name: string
+    path: string
+    file: FileBuffered
+    tokens: Token[]
+    declarations: Declaration[]
+}
+
 export interface LarchError {
     first: Token
     last: Token | null
     error: string
 }
 
+export interface LarchConfig {
+    include_paths: string[]
+}
+
 export interface Larch {
-    name: string
-    tokens: Token[]
-    ast: Declaration[]
+    config: LarchConfig
+    modules: Record<string, Module>
     components: Record<string, Component>
     types: Record<string, Type>
     documentations: Record<string, Documentation>
-    modules: Record<string, Larch>
     errors: LarchError[]
 }

@@ -1,12 +1,13 @@
-import { Larch } from './types.js'
+import { Larch, LarchConfig, Module } from './types.js'
 import { larch_lexer } from './larch/lexer.js'
 import { larch_parser } from './larch/parser.js'
+import * as rbuf from './rbuf.js'
 
-export function larch(name: string, source: string): Larch {
-    const module: Larch = {
-        name: name,
-        tokens: [],
-        ast: [],
+export function larch_compile(path: string, config?: LarchConfig): Larch {
+    const larch: Larch = {
+        config: config || {
+            include_paths: [],
+        },
         components: {},
         types: {},
         documentations: {},
@@ -14,13 +15,21 @@ export function larch(name: string, source: string): Larch {
         errors: [],
     }
 
-    if (!larch_lexer(module, source)) {
-        return module
+    const file = rbuf.open(path)
+
+    const main_module: Module = {
+        name: '<main>',
+        path,
+        file,
+        tokens: [],
+        declarations: [],
     }
 
-    if (!larch_parser(module)) {
-        return module
+    if (!larch_lexer(larch, main_module)) {
+        return larch
     }
 
-    return module
+    larch_parser(larch, main_module)
+
+    return larch
 }
