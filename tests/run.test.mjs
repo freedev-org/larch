@@ -294,3 +294,56 @@ test('replaces previous semantic diagnostics when the same model is run again', 
         assert.equal(semantic_errors(larch).length, 1)
     })
 })
+
+test('points to the declaring req and includes component and trait documentation', () => {
+    const source = [
+        'doc `The rack distributes electrical power.` comp rack {',
+        '  doc `A powered unit has a stable electrical supply.` trait powered',
+        '  trait powered',
+        '  req powered',
+        '  doc `The processor is the compute element.` comp processor {}',
+        '}',
+    ].join('\n')
+
+    withProject(source, (larch) => {
+        assert.equal(larch_run(larch), false)
+        const [error] = semantic_errors(larch)
+        assert.match(error.error, /rack\.processor.*powered/)
+
+        const requirement_note = error.notes.find(({ token }) => token)
+        assert.ok(requirement_note)
+        assert.equal(requirement_note.token.lexeme, 'req')
+        assert.equal(requirement_note.token.line, 4)
+        assert.match(requirement_note.message, /Requirement \(powered\).*declared by component "rack" here/)
+
+        assert.ok(error.notes.some(({ message }) => /The processor is the compute element/.test(message)))
+        assert.ok(error.notes.some(({ message }) => /The rack distributes electrical power/.test(message)))
+        assert.ok(error.notes.some(({ message }) => /A powered unit has a stable electrical supply/.test(message)))
+    })
+})
+
+test('points to requirements declared inside when and type bodies', () => {
+    const source = [
+        'doc `Compute-unit architecture.` type ComputeUnit {',
+        '  req schedulable',
+        '  when hardware-accelerated {',
+        '    req cooled',
+        '  }',
+        '}',
+        'doc `Processor implementation.` comp processor : ComputeUnit {',
+        '  trait hardware-accelerated',
+        '}',
+    ].join('\n')
+
+    withProject(source, (larch) => {
+        assert.equal(larch_run(larch), false)
+        const [error] = semantic_errors(larch)
+        assert.match(error.error, /processor.*schedulable.*cooled/)
+
+        const requirement_notes = error.notes.filter(({ token }) => token)
+        assert.deepEqual(requirement_notes.map(({ token }) => token.line).sort(), [2, 4])
+        assert.ok(requirement_notes.some(({ message }) => /declared by type "ComputeUnit"/.test(message)))
+        assert.ok(error.notes.some(({ message }) => /Compute-unit architecture/.test(message)))
+        assert.ok(error.notes.some(({ message }) => /Processor implementation/.test(message)))
+    })
+})

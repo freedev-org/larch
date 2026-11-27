@@ -196,3 +196,28 @@ test('rejects unknown options, missing modules, and extra positional arguments',
     assert.equal(extra.status, 2)
     assert.match(extra.stderr, /Unexpected argument: two\.larch/)
 })
+
+test('prints requirement declaration locations and relevant documentation for semantic errors', () => {
+    const project = create_project()
+    try {
+        project.write('main.larch', [
+            'doc `The rack distributes electrical power.` comp rack {',
+            '  doc `A stable electrical supply is required.` trait powered',
+            '  trait powered',
+            '  req powered',
+            '  doc `The processor is the compute element.` comp processor {}',
+            '}',
+        ].join('\n'))
+
+        const result = run_cli(['--no-color', 'main.larch'], project.directory)
+        assert.equal(result.status, 1)
+        assert.match(result.stderr, /main\.larch:5:.*Component "rack\.processor"/)
+        assert.match(result.stderr, /note main\.larch:4:.*Requirement \(powered\).*declared by component "rack" here/)
+        assert.match(result.stderr, /4 \|   req powered/)
+        assert.match(result.stderr, /The processor is the compute element/)
+        assert.match(result.stderr, /The rack distributes electrical power/)
+        assert.match(result.stderr, /A stable electrical supply is required/)
+    } finally {
+        project.cleanup()
+    }
+})
