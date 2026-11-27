@@ -1,0 +1,18 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Larch: Extension Development Host",
+            "type": "extensionHost",
+            "request": "launch",
+            "runtimeExecutable": "${execPath}",
+            "args": [
+                "--profile-temp",
+                "--disable-extensions",
+                "--extensionDevelopmentPath=${workspaceFolder}/plugins/vscode",
+                "${workspaceFolder}"
+            ],
+            "outFiles": []
+        }
+    ]
+}

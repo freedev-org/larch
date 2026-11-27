@@ -1,0 +1,64 @@
+{
+  "name": "larch-language-support",
+  "displayName": "Larch Language Support",
+  "description": "Syntax highlighting, completion, documentation hover and module navigation for the Larch architecture language.",
+  "version": "0.1.0",
+  "publisher": "freedev-org",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/freedev-org/larch.git",
+    "directory": "plugins/vscode"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "larch",
+    "architecture",
+    "hardware",
+    "software"
+  ],
+  "main": "./extension.cjs",
+  "activationEvents": [
+    "onLanguage:larch"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "larch",
+        "aliases": ["Larch", "larch"],
+        "extensions": [".larch"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "larch",
+        "scopeName": "source.larch",
+        "path": "./syntaxes/larch.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "larch",
+        "path": "./snippets/larch.json"
+      }
+    ],
+    "configuration": {
+      "title": "Larch",
+      "properties": {
+        "larch.includePaths": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string" },
+          "description": "Additional directories searched when resolving imported Larch modules. Relative paths are resolved from the workspace root."
+        }
+      }
+    }
+  }
+}

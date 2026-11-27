@@ -1,0 +1,58 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Larch",
+  "scopeName": "source.larch",
+  "patterns": [
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#operators" },
+    { "include": "#declarations" },
+    { "include": "#punctuation" },
+    { "include": "#identifiers" }
+  ],
+  "repository": {
+    "strings": {
+      "name": "string.quoted.other.larch",
+      "begin": "`",
+      "end": "(?<!\\\\)`",
+      "patterns": [
+        {
+          "name": "constant.character.escape.larch",
+          "match": "\\\\`"
+        }
+      ]
+    },
+    "keywords": {
+      "name": "keyword.control.larch",
+      "match": "\\b(doc|comp|use|type|when|req|import|trait)\\b"
+    },
+    "operators": {
+      "name": "keyword.operator.logical.larch",
+      "match": "\\b(and|or)\\b"
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "name": "entity.name.type.larch",
+          "match": "(?<=\\btype\\s)[\\p{L}\\p{N}_-]+"
+        },
+        {
+          "name": "entity.name.class.larch",
+          "match": "(?<=\\bcomp\\s)[\\p{L}\\p{N}_-]+"
+        },
+        {
+          "name": "entity.name.interface.larch",
+          "match": "(?<=\\btrait\\s)[\\p{L}\\p{N}_-]+"
+        }
+      ]
+    },
+    "punctuation": {
+      "name": "punctuation.separator.larch",
+      "match": "[{}:.]"
+    },
+    "identifiers": {
+      "name": "variable.other.larch",
+      "match": "[\\p{L}\\p{N}_-]+"
+    }
+  }
+}

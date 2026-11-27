@@ -1,0 +1,51 @@
+{
+  "Component": {
+    "prefix": "comp",
+    "body": [
+      "comp ${1:component-name}${2: : ${3:Type}} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare an architectural component"
+  },
+  "Type": {
+    "prefix": "type",
+    "body": [
+      "type ${1:type-name} {",
+      "\treq ${2:trait-name}",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare a component type"
+  },
+  "Requirement": {
+    "prefix": "req",
+    "body": "req ${1:trait-name}",
+    "description": "Declare a trait requirement"
+  },
+  "Conditional requirement": {
+    "prefix": "when",
+    "body": [
+      "when ${1:trait-name} {",
+      "\treq ${2:required-trait}",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare conditional trait requirements"
+  },
+  "Use component": {
+    "prefix": "use",
+    "body": "use ${1:component-name}",
+    "description": "Reuse a component from this or another module"
+  },
+  "Import module": {
+    "prefix": "import",
+    "body": "import ${1:module.name}",
+    "description": "Import a Larch module"
+  },
+  "Document declaration": {
+    "prefix": "doc",
+    "body": "doc ${1:comp} ${2:name} `${3:Documentation}`",
+    "description": "Document a component, type or trait"
+  }
+}
