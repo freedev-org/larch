@@ -29,6 +29,11 @@ interface RequirementInfo {
     origin: RequirementOrigin
 }
 
+interface ConditionalRequirementInfo {
+    condition: Condition
+    origin: RequirementOrigin
+}
+
 interface MissingRequirementGroup {
     traits: string[]
     declarations: RequirementInfo[]
@@ -39,8 +44,10 @@ interface MissingRequirementGroup {
  *
  * Requirements declared directly in a component describe constraints for its
  * descendants. They are inherited by every level below that component, never
- * by the component declaring them or by its ancestors. Conditions (`when`)
- * and type requirements are evaluated against the component being validated.
+ * by the component declaring them or by its ancestors. Component-level
+ * conditions (`when`) are inherited and evaluated against each descendant.
+ * Type requirements and type-level conditions are evaluated against the
+ * component using that type.
  *
  * Every diagnostic is retained so analysis can continue after failures.
  */
@@ -58,6 +65,7 @@ export function larch_run(larch: Larch): boolean {
             larch,
             root,
             [],
+            [],
             root.qualified_name,
             recursion_stack,
             visited,
@@ -71,6 +79,7 @@ function validate_component(
     larch: Larch,
     component: Component,
     inherited_requirements: RequirementInfo[],
+    inherited_conditions: ConditionalRequirementInfo[],
     instance_path: string,
     recursion_stack: Component[],
     visited: WeakMap<Component, Set<string>>,
@@ -89,6 +98,7 @@ function validate_component(
 
     const context_key = JSON.stringify({
         requirements: inherited_requirements.map(requirement_identity),
+        conditions: inherited_conditions.map(condition_identity),
     })
 
     let component_contexts = visited.get(component)
@@ -103,14 +113,15 @@ function validate_component(
 
     recursion_stack.push(component)
 
-    // Direct requirements from ancestors are inherited. Conditions are local
-    // to the component being tested and are evaluated against its own traits.
+    // Requirements and conditions declared by ancestors constrain this
+    // component. A component's own `when` clauses are passed to its children
+    // and are never evaluated against the declaring component itself.
     const applicable_requirements = [...inherited_requirements]
-    for (const condition of component.conditions) {
-        if (condition_matches(condition, component.traits)) {
+    for (const inherited_condition of inherited_conditions) {
+        if (condition_matches(inherited_condition.condition, component.traits)) {
             applicable_requirements.push(...condition_requirements(
-                condition,
-                { kind: 'component', name: component.name, module_name: component.module_name },
+                inherited_condition.condition,
+                inherited_condition.origin,
             ))
         }
     }
@@ -176,13 +187,25 @@ function validate_component(
 
     // A component's own `req` declarations constrain only its descendants.
     // They are deliberately not included in the requirements applied above.
+    const component_origin: RequirementOrigin = {
+        kind: 'component',
+        name: component.name,
+        module_name: component.module_name,
+    }
     const descendant_requirements = unique_requirements([
         ...inherited_requirements,
         ...direct_requirements(
             component.requirements,
             component.declarations,
-            { kind: 'component', name: component.name, module_name: component.module_name },
+            component_origin,
         ),
+    ])
+    const descendant_conditions = unique_conditions([
+        ...inherited_conditions,
+        ...component.conditions.map((condition) => ({
+            condition,
+            origin: component_origin,
+        })),
     ])
 
     for (const declaration of component.declarations) {
@@ -199,6 +222,7 @@ function validate_component(
             larch,
             child,
             descendant_requirements,
+            descendant_conditions,
             child_name,
             recursion_stack,
             visited,
@@ -206,6 +230,33 @@ function validate_component(
     }
 
     recursion_stack.pop()
+}
+
+function condition_identity(inherited: ConditionalRequirementInfo): object {
+    return {
+        traits: inherited.condition.traits,
+        operators: inherited.condition.operators,
+        requirements: condition_requirements(inherited.condition, inherited.origin)
+            .map(requirement_identity),
+        origin: inherited.origin,
+    }
+}
+
+function unique_conditions(
+    conditions: ConditionalRequirementInfo[],
+): ConditionalRequirementInfo[] {
+    const seen = new Set<string>()
+    const unique: ConditionalRequirementInfo[] = []
+
+    for (const inherited of conditions) {
+        const key = JSON.stringify(condition_identity(inherited))
+        if (!seen.has(key)) {
+            seen.add(key)
+            unique.push(inherited)
+        }
+    }
+
+    return unique
 }
 
 /** AND binds more tightly than OR; operators otherwise retain source order. */
