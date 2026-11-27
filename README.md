@@ -1,2 +1,3 @@
 # larch
-Formal architecture modelation
+
+Formal architecture modeling.

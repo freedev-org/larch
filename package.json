@@ -1,0 +1,30 @@
+{
+  "name": "larch",
+  "version": "0.1.0",
+  "description": "Formal architecture modeling",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/larch.js",
+  "types": "./dist/larch.d.ts",
+  "bin": {
+    "larch": "./src/bin.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node ./dist/bin.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/freedev-org/larch.git"
+  },
+  "keywords": [],
+  "author": "Luiz Felipe Silva <silva97@freedev.com.br>",
+  "bugs": {
+    "url": "https://github.com/freedev-org/larch/issues"
+  },
+  "homepage": "https://github.com/freedev-org/larch#readme",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
