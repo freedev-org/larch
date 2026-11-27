@@ -155,45 +155,148 @@ test('validates type requirements and gives AND higher precedence than OR', () =
     })
 })
 
-test('evaluates component when conditions against that component, not its children', () => {
+test('applies component when conditions to matching descendants, not to their owner', () => {
     withProject(`
         comp accelerator-subsystem {
             trait hardware-accelerated
-            trait active-cooling
             when hardware-accelerated or low-latency {
                 req active-cooling
             }
-            comp gpu {}
+            comp gpu {
+                trait general-purpose
+            }
         }
     `, (larch) => {
+        // The condition belongs to accelerator-subsystem, but is evaluated
+        // against its child. The parent must not be required to cool itself.
         assert.equal(larch_run(larch), true)
         assert.deepEqual(semantic_errors(larch), [])
     })
 
     withProject(`
         comp accelerator-subsystem {
-            trait hardware-accelerated
             when hardware-accelerated or low-latency {
                 req active-cooling
+            }
+            comp gpu {
+                trait hardware-accelerated
+            }
+            comp general-purpose-unit {
+                trait general-purpose
             }
         }
     `, (larch) => {
         assert.equal(larch_run(larch), false)
-        assert.equal(semantic_errors(larch).length, 1)
-        assert.match(semantic_errors(larch)[0].error, /accelerator-subsystem/)
-        assert.match(semantic_errors(larch)[0].error, /active-cooling/)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 1)
+        assert.match(errors[0].error, /accelerator-subsystem\.gpu/)
+        assert.match(errors[0].error, /active-cooling/)
+        assert.ok(!errors.some(({ error }) => /general-purpose-unit/.test(error)))
     })
+})
 
+test('inherits component when conditions through nested descendants and evaluates each one independently', () => {
     withProject(`
-        comp general-purpose-subsystem {
-            trait general-purpose
-            when hardware-accelerated or low-latency {
-                req active-cooling
+        comp token-service {
+            when low-ttl {
+                req expiration-date
+            }
+            comp token-pool {
+                trait low-ttl
+                trait expiration-date
+                comp access-token {
+                    trait low-ttl
+                }
+                comp refresh-token {
+                    trait durable
+                }
             }
         }
     `, (larch) => {
-        assert.equal(larch_run(larch), true)
-        assert.deepEqual(semantic_errors(larch), [])
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 1)
+        assert.match(errors[0].error, /token-service\.token-pool\.access-token/)
+        assert.match(errors[0].error, /expiration-date/)
+        assert.ok(!errors.some(({ error }) => /refresh-token/.test(error)))
+    })
+})
+
+test('applies a parent when condition to imported components referenced with use', () => {
+    withProject('', (initial, directory) => {
+        fs.mkdirSync(path.join(directory, 'lib'), { recursive: true })
+        fs.writeFileSync(path.join(directory, 'lib', 'tokens.larch'), `
+            doc trait expiration-date ` + '`Date when a token will expires`' + `
+            doc trait low-ttl ` + '`A token with a low time to live (TTL)`' + `
+            doc trait token-invalidation ` + '`A token with an invalidation system`' + `
+
+            doc ` + '`Token architecture`' + `
+            type Token {
+                req expiration-date
+                req token-invalidation or low-ttl
+            }
+
+            comp access_token: Token {
+                trait expiration-date
+                trait low-ttl
+            }
+
+            comp refresh_token: Token {
+                trait expiration-date
+                trait token-invalidation
+            }
+        `, 'utf8')
+
+        fs.writeFileSync(path.join(directory, 'main.larch'), `
+            import lib.tokens
+
+            doc ` + '`A nice component`' + `
+            comp auth {
+                when low-ttl {
+                    req another-requirement
+                }
+
+                use lib.tokens.access_token
+                use lib.tokens.refresh_token
+            }
+        `, 'utf8')
+
+        const larch = larch_compile(path.join(directory, 'main.larch'))
+        assert.deepEqual(larch.errors, [], 'the example must compile before semantic execution')
+
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 1)
+        assert.match(errors[0].error, /auth\.access_token/)
+        assert.match(errors[0].error, /another-requirement/)
+        assert.ok(!errors.some(({ error }) => /refresh_token/.test(error)))
+
+        const requirement_note = errors[0].notes.find(({ token }) => token?.lexeme === 'req')
+        assert.ok(requirement_note, 'the error should point to the req inside the inherited when')
+        assert.equal(requirement_note.token.file, path.join(directory, 'main.larch'))
+    })
+})
+
+test('applies a parent when condition to nested components just like components referenced with use', () => {
+    withProject(`
+        comp auth {
+            when low-ttl {
+                req another-requirement
+            }
+            comp access_token {
+                trait low-ttl
+            }
+            comp refresh_token {
+                trait long-ttl
+            }
+        }
+    `, (larch) => {
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 1)
+        assert.match(errors[0].error, /auth\.access_token/)
+        assert.match(errors[0].error, /another-requirement/)
+        assert.ok(!errors.some(({ error }) => /refresh_token/.test(error)))
     })
 })
 
