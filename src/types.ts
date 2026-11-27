@@ -96,11 +96,17 @@ export interface Module {
     declarations: Declaration[]
 }
 
+export interface LarchDiagnosticNote {
+    message: string
+    token?: Token
+}
+
 export interface LarchError {
     first: Token
     last: Token | null
     error: string
     phase?: 'semantic'
+    notes?: LarchDiagnosticNote[]
 }
 
 export interface LarchConfig {

@@ -1,7 +1,11 @@
 import {
     Component,
     Condition,
+    Declaration,
+    DeclarationType,
+    DocumentationType,
     Larch,
+    LarchDiagnosticNote,
     LarchError,
     Token,
     TokenType,
@@ -13,18 +17,32 @@ interface TypeResolution {
     error?: string
 }
 
+interface RequirementOrigin {
+    kind: 'component' | 'type'
+    name: string
+    module_name: string
+}
+
+interface RequirementInfo {
+    traits: string[]
+    token?: Token
+    origin: RequirementOrigin
+}
+
+interface MissingRequirementGroup {
+    traits: string[]
+    declarations: RequirementInfo[]
+}
+
 /**
  * Interpret a compiled Larch model and validate its architectural constraints.
  *
  * Requirements declared directly in a component describe constraints for its
- * descendants. They are inherited by every level below that component.
- * Conditions (`when`) are evaluated against the component being validated;
- * their requirements apply to that component. Requirements declared by a type
- * likewise apply to the component assigned that type, not its descendants.
+ * descendants. They are inherited by every level below that component, never
+ * by the component declaring them or by its ancestors. Conditions (`when`)
+ * and type requirements are evaluated against the component being validated.
  *
- * The function appends every semantic diagnostic to `larch.errors` and keeps
- * validating other components after a failure. Running it more than once is
- * safe: diagnostics from a previous semantic run are replaced.
+ * Every diagnostic is retained so analysis can continue after failures.
  */
 export function larch_run(larch: Larch): boolean {
     // Keep lexer/parser diagnostics, but make semantic execution repeatable.
@@ -52,7 +70,7 @@ export function larch_run(larch: Larch): boolean {
 function validate_component(
     larch: Larch,
     component: Component,
-    inherited_requirements: string[][],
+    inherited_requirements: RequirementInfo[],
     instance_path: string,
     recursion_stack: Component[],
     visited: WeakMap<Component, Set<string>>,
@@ -64,12 +82,13 @@ function validate_component(
             `Cyclic component composition detected: ${[...recursion_stack, component]
                 .map(({ qualified_name }) => qualified_name)
                 .join(' -> ')}.`,
+            component_documentation_notes(larch, component),
         )
         return
     }
 
     const context_key = JSON.stringify({
-        requirements: normalize_requirements(inherited_requirements),
+        requirements: inherited_requirements.map(requirement_identity),
     })
 
     let component_contexts = visited.get(component)
@@ -89,11 +108,15 @@ function validate_component(
     const applicable_requirements = [...inherited_requirements]
     for (const condition of component.conditions) {
         if (condition_matches(condition, component.traits)) {
-            applicable_requirements.push(...condition.requirements)
+            applicable_requirements.push(...condition_requirements(
+                condition,
+                { kind: 'component', name: component.name, module_name: component.module_name },
+            ))
         }
     }
 
-    const type_requirements: string[][] = []
+    const type_requirements: RequirementInfo[] = []
+    let resolved_type: Type | undefined
     if (component.type) {
         const resolution = resolve_type(larch, component)
         if (!resolution.type) {
@@ -101,12 +124,21 @@ function validate_component(
                 larch,
                 component.type_token ?? component.token,
                 resolution.error ?? `Type "${component.type}" could not be resolved for component "${component.qualified_name}".`,
+                component_documentation_notes(larch, component),
             )
         } else {
-            type_requirements.push(...resolution.type.requirements)
-            for (const condition of resolution.type.conditions) {
+            resolved_type = resolution.type
+            type_requirements.push(...direct_requirements(
+                resolved_type.requirements,
+                resolved_type.declarations,
+                { kind: 'type', name: resolved_type.name, module_name: resolved_type.module_name },
+            ))
+            for (const condition of resolved_type.conditions) {
                 if (condition_matches(condition, component.traits)) {
-                    type_requirements.push(...condition.requirements)
+                    type_requirements.push(...condition_requirements(
+                        condition,
+                        { kind: 'type', name: resolved_type.name, module_name: resolved_type.module_name },
+                    ))
                 }
             }
         }
@@ -116,31 +148,41 @@ function validate_component(
         ...applicable_requirements,
         ...type_requirements,
     ])
-    const missing_requirements = effective_requirements.filter((requirement) =>
-        !requirement.some((trait) => component.traits.includes(trait)),
+    const missing_requirements = group_missing_requirements(
+        effective_requirements.filter((requirement) =>
+            !requirement.traits.some((trait) => component.traits.includes(trait)),
+        ),
     )
 
     if (missing_requirements.length > 0) {
         const formatted = missing_requirements
-            .map((requirement) => requirement.join(' or '))
-            .map((requirement) => `(${requirement})`)
+            .map(({ traits }) => `(${traits.join(' or ')})`)
             .join(', ')
         const available = component.traits.length > 0 ? component.traits.join(', ') : 'none'
+        const notes = build_missing_trait_notes(
+            larch,
+            component,
+            resolved_type,
+            missing_requirements,
+        )
 
         add_semantic_error(
             larch,
             component.token,
             `Component "${instance_path}" is missing required trait(s): ${formatted}. Traits provided: ${available}.`,
+            notes,
         )
     }
 
     // A component's own `req` declarations constrain only its descendants.
-    // They are deliberately not included in `effective_requirements` above,
-    // so a child can never impose requirements on its parent.
-    // The inherited requirements continue cascading through every level.
+    // They are deliberately not included in the requirements applied above.
     const descendant_requirements = unique_requirements([
         ...inherited_requirements,
-        ...component.requirements,
+        ...direct_requirements(
+            component.requirements,
+            component.declarations,
+            { kind: 'component', name: component.name, module_name: component.module_name },
+        ),
     ])
 
     for (const declaration of component.declarations) {
@@ -193,6 +235,225 @@ function condition_matches(condition: Condition, traits: string[]): boolean {
     return or_groups.some(Boolean)
 }
 
+function direct_requirements(
+    requirements: string[][],
+    declarations: Declaration[],
+    origin: RequirementOrigin,
+): RequirementInfo[] {
+    const requirement_declarations = declarations.filter(
+        (declaration) => declaration.type === DeclarationType.Requirement,
+    )
+
+    return requirements.map((traits, index) => ({
+        traits: [...traits],
+        token: requirement_declarations[index]?.tokens[0],
+        origin,
+    }))
+}
+
+function condition_requirements(
+    condition: Condition,
+    origin: RequirementOrigin,
+): RequirementInfo[] {
+    // The req declarations inside a when are stored in condition.declarations.
+    return direct_requirements(condition.requirements, condition.declarations, origin)
+}
+
+function requirement_identity(requirement: RequirementInfo): object {
+    const token = requirement.token
+    return {
+        traits: requirement.traits,
+        file: token?.file,
+        line: token?.line,
+        column: token?.column,
+        origin: requirement.origin,
+    }
+}
+
+function unique_requirements(requirements: RequirementInfo[]): RequirementInfo[] {
+    const seen = new Set<string>()
+    const unique: RequirementInfo[] = []
+
+    for (const requirement of requirements) {
+        const key = JSON.stringify(requirement_identity(requirement))
+        if (!seen.has(key)) {
+            seen.add(key)
+            unique.push(requirement)
+        }
+    }
+
+    return unique
+}
+
+function group_missing_requirements(requirements: RequirementInfo[]): MissingRequirementGroup[] {
+    const groups = new Map<string, MissingRequirementGroup>()
+
+    for (const requirement of requirements) {
+        // The order of alternatives does not change the meaning of an OR req.
+        const key = JSON.stringify([...requirement.traits].sort())
+        const group = groups.get(key)
+        if (group) {
+            group.declarations.push(requirement)
+        } else {
+            groups.set(key, {
+                traits: [...requirement.traits],
+                declarations: [requirement],
+            })
+        }
+    }
+
+    return [...groups.values()]
+}
+
+function build_missing_trait_notes(
+    larch: Larch,
+    component: Component,
+    resolved_type: Type | undefined,
+    missing: MissingRequirementGroup[],
+): LarchDiagnosticNote[] {
+    const notes: LarchDiagnosticNote[] = []
+    const seen = new Set<string>()
+
+    const add_note = (note: LarchDiagnosticNote) => {
+        const token_key = note.token
+            ? `${note.token.file}:${note.token.line}:${note.token.column}`
+            : ''
+        const key = `${note.message}\u0000${token_key}`
+        if (!seen.has(key)) {
+            seen.add(key)
+            notes.push(note)
+        }
+    }
+
+    // Put the source declarations first so the user can immediately locate
+    // the req that introduced each failed constraint.
+    for (const group of missing) {
+        for (const declaration of group.declarations) {
+            if (!declaration.token) continue
+            add_note({
+                message: `Requirement (${group.traits.join(' or ')}) declared by ${declaration.origin.kind} "${declaration.origin.name}" here.`,
+                token: declaration.token,
+            })
+        }
+    }
+
+    add_documentation_note(
+        larch,
+        notes,
+        seen,
+        DocumentationType.Component,
+        component.name,
+        component.module_name,
+        `Component \"${component.name}\" documentation`,
+    )
+
+    if (resolved_type) {
+        add_documentation_note(
+            larch,
+            notes,
+            seen,
+            DocumentationType.Type,
+            resolved_type.name,
+            resolved_type.module_name,
+            `Type "${resolved_type.name}" documentation`,
+        )
+    }
+
+    for (const group of missing) {
+        for (const declaration of group.declarations) {
+            if (declaration.origin.kind === 'component') {
+                add_documentation_note(
+                    larch,
+                    notes,
+                    seen,
+                    DocumentationType.Component,
+                    declaration.origin.name,
+                    declaration.origin.module_name,
+                    `Declaring component "${declaration.origin.name}" documentation`,
+                )
+            } else {
+                add_documentation_note(
+                    larch,
+                    notes,
+                    seen,
+                    DocumentationType.Type,
+                    declaration.origin.name,
+                    declaration.origin.module_name,
+                    `Declaring type "${declaration.origin.name}" documentation`,
+                )
+            }
+
+            for (const trait of declaration.traits) {
+                add_documentation_note(
+                    larch,
+                    notes,
+                    seen,
+                    DocumentationType.Trait,
+                    trait,
+                    declaration.origin.module_name,
+                    `Trait "${trait}" documentation`,
+                )
+            }
+        }
+    }
+
+    return notes
+}
+
+function component_documentation_notes(larch: Larch, component: Component): LarchDiagnosticNote[] {
+    const notes: LarchDiagnosticNote[] = []
+    const content = find_documentation(
+        larch,
+        DocumentationType.Component,
+        component.name,
+        component.module_name,
+    )
+    if (content) {
+        notes.push({ message: `Component "${component.name}" documentation: ${content}` })
+    }
+    return notes
+}
+
+function add_documentation_note(
+    larch: Larch,
+    notes: LarchDiagnosticNote[],
+    seen: Set<string>,
+    type: DocumentationType,
+    name: string,
+    module_name: string,
+    label: string,
+): void {
+    const content = find_documentation(larch, type, name, module_name)
+    if (!content) return
+
+    const message = `${label}: ${content}`
+    const key = `documentation:${type}:${module_name}:${name}`
+    if (!seen.has(key)) {
+        seen.add(key)
+        notes.push({ message })
+    }
+}
+
+function find_documentation(
+    larch: Larch,
+    type: DocumentationType,
+    name: string,
+    module_name: string,
+): string | undefined {
+    const type_name = DocumentationType[type].toLowerCase()
+    const module_prefix = module_name === '<main>' ? '' : `${module_name}::`
+    const local_key = `${module_prefix}${type_name}:${name}`
+    const local = larch.documentations[local_key]
+    if (local) return local.content
+
+    // A trait may be documented in the importing module even when its req is
+    // declared in an imported type/component module. Use that only when unique.
+    const matching = Object.entries(larch.documentations).filter(([key]) =>
+        key.endsWith(`::${type_name}:${name}`) || key === `${type_name}:${name}`,
+    )
+    return matching.length === 1 ? matching[0][1].content : undefined
+}
+
 function resolve_type(larch: Larch, component: Component): TypeResolution {
     const name = component.type!
     const local_key = component.module_name === '<main>'
@@ -220,31 +481,18 @@ function resolve_type(larch: Larch, component: Component): TypeResolution {
     }
 }
 
-function normalize_requirements(requirements: string[][]): string[][] {
-    const seen = new Set<string>()
-    const normalized: string[][] = []
-
-    for (const requirement of requirements) {
-        const key = JSON.stringify(requirement)
-        if (!seen.has(key)) {
-            seen.add(key)
-            normalized.push([...requirement])
-        }
-    }
-
-    return normalized
-}
-
-function unique_requirements(requirements: string[][]): string[][] {
-    return normalize_requirements(requirements)
-}
-
-function add_semantic_error(larch: Larch, token: Token | undefined, error: string): void {
+function add_semantic_error(
+    larch: Larch,
+    token: Token | undefined,
+    error: string,
+    notes: LarchDiagnosticNote[] = [],
+): void {
     larch.errors.push({
         first: token ?? fallback_token(),
         last: null,
         error,
         phase: 'semantic',
+        ...(notes.length > 0 ? { notes } : {}),
     } satisfies LarchError)
 }
 

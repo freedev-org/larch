@@ -364,6 +364,23 @@ function print_diagnostic(
     const prefix = colorize('error', ANSI.bright_red + ANSI.bold, color)
     process.stderr.write(`${prefix}${phase} ${colorize(location, ANSI.cyan, color)}: ${diagnostic.error}\n`)
     print_source_excerpt(token, diagnostic.last, color, source_cache)
+
+    for (const note of diagnostic.notes ?? []) {
+        const note_prefix = colorize('note', ANSI.cyan + ANSI.bold, color)
+        if (note.token) {
+            const related_file = relative_display_path(note.token.file)
+            const related_location = `${related_file}:${note.token.line}:${note.token.column}`
+            process.stderr.write(`${note_prefix} ${colorize(related_location, ANSI.cyan, color)}: ${note.message}\n`)
+            print_source_excerpt(note.token, null, color, source_cache)
+            continue
+        }
+
+        const message_lines = note.message.split(/\r\n|\r|\n/)
+        process.stderr.write(`${note_prefix}: ${message_lines[0]}\n`)
+        for (const line of message_lines.slice(1)) {
+            process.stderr.write(`      ${line}\n`)
+        }
+    }
 }
 
 function print_plain_error(message: string, color: boolean): void {
