@@ -11,7 +11,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "start": "node ./dist/bin.js"
+    "start": "node ./dist/bin.js",
+    "test": "npm run build && node --test"
   },
   "repository": {
     "type": "git",
