@@ -5,11 +5,13 @@ VS Code language support for Larch architecture descriptions (`.larch`). The ext
 ## Features
 
 - TextMate syntax highlighting for Larch keywords, logical operators, identifiers, punctuation and multiline backtick strings.
-- Context-aware completion for keywords, components, types, traits and module names.
+- Context-aware completion for keywords, components, types, traits and module names. Explicit `doc comp`, `doc type` and `doc trait` declarations also introduce completion symbols, even when no separate declaration exists in that module.
 - Completion sees declarations from explicitly imported modules and modules loaded implicitly through qualified `use` declarations.
 - Hover documentation for identifiers documented with `doc`, supporting both explicit and implicit documentation targets.
 - Clickable module paths in `import` declarations, opening the corresponding `.larch` file.
-- Go to Definition (`F12` / Ctrl+Click) on a component name in `use`, opening the declaration's file and line.
+- A single clickable link spans the complete dotted path in `use module.submodule.Component`, opening the component's declaration at the correct file and line.
+- Go to Definition (`F12` / Ctrl+Click) on type names in component type annotations.
+- Go to Definition on documented trait references opens the corresponding `doc trait Name` declaration.
 - Configurable module include paths.
 
 ## Test locally without opening the extension folder
@@ -58,8 +60,18 @@ Resolution checks the workspace root, the importing file's directory, and config
 
 ## Navigation
 
-- Click a module path in `import platform.compute` to open `platform/compute.larch`.
-- Use **Go to Definition** (`F12` or Ctrl+Click) on the identifier in `use platform.compute.Processor` to open the `Processor` declaration at its source line.
+- Click the full module path in `import platform.compute` to open `platform/compute.larch`.
+- Click the full dotted path in `use platform.compute.Processor` to open the `Processor` declaration at its source line. The path is one link, rather than separate links on `platform`, `compute` and `Processor`.
+- Use **Go to Definition** (`F12` or Ctrl+Click) on a type name after `:` to open its `type` declaration.
+- Use **Go to Definition** on a trait reference in `req` or `when` to open its `doc trait` declaration when one exists.
+
+Documented symbols can also be offered by completion without a separate implementation declaration:
+
+```larch
+doc trait cache-coherent `The architecture provides cache coherence.`
+doc type compute-node `A general-purpose compute node.`
+doc comp MemoryFabric `Interconnect for memory controllers.`
+```
 
 ## Documentation
 

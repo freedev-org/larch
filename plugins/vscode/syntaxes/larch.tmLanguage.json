@@ -27,7 +27,7 @@
       "match": "\\b(doc|comp|use|type|when|req|import|trait)\\b"
     },
     "operators": {
-      "name": "keyword.operator.logical.larch",
+      "name": "keyword.operator.word.logical.larch",
       "match": "\\b(and|or)\\b"
     },
     "declarations": {

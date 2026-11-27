@@ -104,6 +104,124 @@ test('indexes explicitly and implicitly targeted doc declarations for hover', ()
     }
 })
 
+test('uses explicit doc declarations as completion symbols for traits, types and components', () => {
+    const project = createProject()
+    try {
+        const entry = project.write('main.larch', [
+            'doc trait coherent-cache `A cache-coherence capability.`',
+            'doc type compute-node `A compute node architecture type.`',
+            'doc comp MemoryFabric `A fabric connecting memory controllers.`',
+        ].join('\n'))
+        const index = service.buildProjectIndex({ entryFile: entry, workspaceRoot: project.root })
+        const suggestions = service.completionSuggestions(index, 'general', '')
+
+        assert.ok(suggestions.some((item) => item.kind === 'trait' && item.label === 'coherent-cache'
+            && item.documentation === 'A cache-coherence capability.'))
+        assert.ok(suggestions.some((item) => item.kind === 'type' && item.label === 'compute-node'
+            && item.documentation === 'A compute node architecture type.'))
+        assert.ok(suggestions.some((item) => item.kind === 'component' && item.label === 'MemoryFabric'
+            && item.documentation === 'A fabric connecting memory controllers.'))
+
+        const useSuggestions = service.completionSuggestions(index, 'use', '')
+        assert.ok(useSuggestions.some((item) => item.kind === 'component' && item.label === 'MemoryFabric'))
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('includes doc-only symbols from explicitly and implicitly imported modules in completion', () => {
+    const project = createProject()
+    try {
+        const entry = project.write('main.larch', [
+            'import architecture.compute',
+            'comp Host { use architecture.memory.MemoryFabric }',
+        ].join('\n'))
+        project.write('architecture/compute.larch', 'doc type ComputeNode `A compute node.`')
+        project.write('architecture/memory.larch', [
+            'doc trait coherent `Cache-coherent memory.`',
+            'doc comp MemoryFabric `A memory interconnect.`',
+        ].join('\n'))
+
+        const index = service.buildProjectIndex({ entryFile: entry, workspaceRoot: project.root })
+        const discovered = service.discoverModules([project.root])
+        const general = service.completionSuggestions(index, 'general', '')
+        const use = service.completionSuggestions(index, 'use', 'architecture.memory.Mem', discovered)
+
+        assert.ok(general.some((item) => item.kind === 'type' && item.label === 'ComputeNode'))
+        assert.ok(general.some((item) => item.kind === 'trait' && item.label === 'coherent'))
+        assert.ok(use.some((item) => item.label === 'MemoryFabric' && item.insertText === 'MemoryFabric'))
+        assert.equal(index.mainModule.uses[0].target.name, 'MemoryFabric')
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('goes to the type declaration when clicking a component type annotation', () => {
+    const project = createProject()
+    try {
+        const entry = project.write('main.larch', [
+            'type ComputeNode {}',
+            'comp CPU: ComputeNode {}',
+        ].join('\n'))
+        const index = service.buildProjectIndex({ entryFile: entry, workspaceRoot: project.root })
+        const offset = fs.readFileSync(entry, 'utf8').indexOf('ComputeNode', 'comp CPU:'.length)
+        const definition = service.findDefinition(index, entry, offset)
+
+        assert.equal(definition.filePath, entry)
+        assert.equal(definition.line, 0)
+        assert.equal(definition.kind, 'type')
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('goes to the doc declaration for documented traits', () => {
+    const project = createProject()
+    try {
+        const entry = project.write('main.larch', [
+            'doc trait cache-coherent `A cache coherence protocol.`',
+            'comp CPU { req cache-coherent }',
+        ].join('\n'))
+        const index = service.buildProjectIndex({ entryFile: entry, workspaceRoot: project.root })
+        const source = fs.readFileSync(entry, 'utf8')
+        const useOffset = source.indexOf('cache-coherent', source.indexOf('comp CPU'))
+        const definition = service.findDefinition(index, entry, useOffset)
+
+        assert.equal(definition.filePath, entry)
+        assert.equal(definition.line, 0)
+        assert.equal(definition.kind, 'trait-documentation')
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('shows hover documentation for symbols introduced only by doc declarations', () => {
+    const project = createProject()
+    try {
+        const entry = project.write('main.larch', 'doc trait coherent `A cache coherence feature.`')
+        const index = service.buildProjectIndex({ entryFile: entry, workspaceRoot: project.root })
+        const offset = fs.readFileSync(entry, 'utf8').indexOf('coherent')
+        const hover = service.findHoverDocumentation(index, entry, offset)
+
+        assert.equal(hover.type, 'trait')
+        assert.equal(hover.name, 'coherent')
+        assert.equal(hover.content, 'A cache coherence feature.')
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('assigns logical operators a dedicated syntax scope distinct from identifiers', () => {
+    const grammarPath = new URL('../plugins/vscode/syntaxes/larch.tmLanguage.json', import.meta.url)
+    const grammar = JSON.parse(fs.readFileSync(grammarPath, 'utf8'))
+    const operatorScope = grammar.repository.operators.name
+    const identifierScope = grammar.repository.identifiers.name
+
+    assert.match(operatorScope, /^keyword\.operator\./)
+    assert.notEqual(operatorScope, identifierScope)
+    assert.equal(grammar.repository.operators.match, '\\b(and|or)\\b')
+})
+
 test('resolves local use to the nested component declaration line', () => {
     const project = createProject()
     try {
@@ -207,7 +325,7 @@ test('preserves CRLF newlines inside multiline documentation strings', () => {
     }
 })
 
-test('registers working VS Code completion, hover, definition and import-link providers', () => {
+test('registers completion, hover, type/trait definitions and whole-path import/use links', async () => {
     const Module = require('node:module')
     const project = createProject()
     const originalLoad = Module._load
@@ -219,10 +337,26 @@ test('registers working VS Code completion, hover, definition and import-link pr
         MarkdownString: class { appendMarkdown(value) { this.value = (this.value || '') + value } },
         Hover: class { constructor(contents) { this.contents = contents } },
         Location: class { constructor(uri, range) { this.uri = uri; this.range = range } },
-        Uri: { file(fsPath) { return { fsPath } } },
+        Uri: {
+            file(fsPath) { return { fsPath } },
+            parse(uri) { return { uri } },
+        },
         Position: class { constructor(line, character) { this.line = line; this.character = character } },
         Range: class { constructor(...args) { this.args = args } },
         DocumentLink: class { constructor(range, target) { this.range = range; this.target = target } },
+        commands: {
+            registerCommand(name, handler) {
+                registrations.commands ||= new Map()
+                registrations.commands.set(name, handler)
+                return disposable
+            },
+        },
+        window: {
+            showTextDocument(uri, options) {
+                registrations.opened = { uri, options }
+                return Promise.resolve()
+            },
+        },
         workspace: {
             getWorkspaceFolder() { return { uri: { fsPath: project.root } } },
             getConfiguration() { return { get(_key, fallback) { return fallback } } },
@@ -241,7 +375,9 @@ test('registers working VS Code completion, hover, definition and import-link pr
     try {
         const entry = project.write('main.larch', [
             'import lib.parts',
-            'comp Host { use lib.parts.CPU }',
+            'doc trait cache-coherent `A cache coherence protocol.`',
+            'type ComputeNode {}',
+            'comp Host: ComputeNode { req cache-coherent use lib.parts.CPU }',
         ].join('\n'))
         const imported = project.write('lib/parts.larch', [
             'doc comp CPU `A compute unit.`',
@@ -279,17 +415,37 @@ test('registers working VS Code completion, hover, definition and import-link pr
         const useStart = source.indexOf('lib.parts.CPU', source.indexOf('use'))
         const definition = registrations.definition.provideDefinition(document, document.positionAt(useStart + 11))
         const hover = registrations.hover.provideHover(document, document.positionAt(useStart + 11))
+        const typeOffset = source.indexOf('ComputeNode', source.indexOf('comp Host:'))
+        const typeDefinition = registrations.definition.provideDefinition(document, document.positionAt(typeOffset + 1))
+        const traitOffset = source.indexOf('cache-coherent', source.indexOf('comp Host:'))
+        const traitDefinition = registrations.definition.provideDefinition(document, document.positionAt(traitOffset + 1))
         const links = registrations.links.provideDocumentLinks(document)
 
-        assert.equal(definition.uri.fsPath, imported)
-        assert.equal(definition.range.line, 1)
+        assert.equal(definition, null, 'use path must not produce individual word-definition targets')
         assert.match(hover.contents.value, /A compute unit\./)
-        assert.equal(links.length, 1)
-        assert.equal(links[0].target.fsPath, imported)
+        assert.equal(typeDefinition.uri.fsPath, entry)
+        assert.equal(typeDefinition.range.line, 2)
+        assert.equal(traitDefinition.uri.fsPath, entry)
+        assert.equal(traitDefinition.range.line, 1)
+        assert.equal(links.length, 2)
+        const importLink = links.find((link) => link.target.fsPath === imported)
+        const useLink = links.find((link) => link.target.uri?.startsWith('command:larch.openLocation?'))
+        assert.ok(importLink)
+        assert.ok(useLink)
+        assert.equal(useLink.range.args[0].line, 3)
+        const useLineStart = source.lastIndexOf('\n', useStart) + 1
+        assert.equal(useLink.range.args[0].character, useStart - useLineStart)
+        assert.equal(useLink.range.args[1].character - useLink.range.args[0].character, 'lib.parts.CPU'.length)
+
+        const useCommandArgs = JSON.parse(decodeURIComponent(useLink.target.uri.split('?')[1]))
+        assert.deepEqual(useCommandArgs, [imported, 1, 5])
+        await registrations.commands.get('larch.openLocation')(...useCommandArgs)
+        assert.equal(registrations.opened.uri.fsPath, imported)
+        assert.equal(registrations.opened.options.selection.args[0].line, 1)
 
         const completionText = `${source}\ncomp Next { use lib.parts.`
         const completionDocument = documentFor(completionText, 2)
-        const completionPosition = { line: 2, character: 'comp Next { use lib.parts.'.length }
+        const completionPosition = { line: 4, character: 'comp Next { use lib.parts.'.length }
         const completions = registrations.completion.provideCompletionItems(completionDocument, completionPosition)
         assert.ok(completions.some((item) => item.label === 'CPU'))
     } finally {

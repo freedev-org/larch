@@ -144,8 +144,16 @@ function parseLarchModule(source, filePath, moduleName) {
         }
     }
 
-    function addDocumentation(type, name, content, token) {
-        result.documentations.push({ type, name, content, token, filePath })
+    function addDocumentation(type, name, content, token, docToken = token) {
+        result.documentations.push({
+            type,
+            name,
+            content,
+            token,
+            docToken,
+            filePath,
+            moduleName,
+        })
     }
 
     function readDocumentation() {
@@ -156,7 +164,7 @@ function parseLarchModule(source, filePath, moduleName) {
             consume()
             const nameToken = consume()
             const contentToken = consume()
-            addDocumentation(target.value, nameToken.value, decodeString(contentToken.value), nameToken)
+            addDocumentation(target.value, nameToken.value, decodeString(contentToken.value), nameToken, docToken)
             return null
         }
 
@@ -221,7 +229,7 @@ function parseLarchModule(source, filePath, moduleName) {
         }
         if (pendingDoc) {
             component.documentation = pendingDoc.content
-            addDocumentation('comp', component.name, pendingDoc.content, nameToken)
+            addDocumentation('comp', component.name, pendingDoc.content, nameToken, pendingDoc.token)
         }
         result.components.push(component)
         return component
@@ -260,7 +268,7 @@ function parseLarchModule(source, filePath, moduleName) {
             documentation: pendingDoc?.content || null,
         }
         result.types.push(type)
-        if (pendingDoc) addDocumentation('type', type.name, pendingDoc.content, nameToken)
+        if (pendingDoc) addDocumentation('type', type.name, pendingDoc.content, nameToken, pendingDoc.token)
         if (readBlockOpen()) parseSequence('type', null, type, true)
     }
 
@@ -324,7 +332,7 @@ function parseLarchModule(source, filePath, moduleName) {
                     }
                     result.traits.push(trait)
                     if (pendingDoc) {
-                        addDocumentation('trait', trait.name, pendingDoc.content, nameToken)
+                        addDocumentation('trait', trait.name, pendingDoc.content, nameToken, pendingDoc.token)
                         trait.documentation = pendingDoc.content
                     }
                 }
@@ -377,10 +385,45 @@ function parseLarchModule(source, filePath, moduleName) {
 
     parseSequence('module', null, null, false)
 
-    for (const symbol of [...result.components, ...result.types, ...result.traits]) {
-        const kind = symbol.kind === 'comp' ? 'comp' : symbol.kind
-        const documentation = result.documentations.find((entry) => entry.type === kind && entry.name === symbol.name)
-        if (documentation) symbol.documentation = documentation.content
+    const symbolCollections = {
+        comp: result.components,
+        type: result.types,
+        trait: result.traits,
+    }
+
+    for (const documentation of result.documentations) {
+        const collection = symbolCollections[documentation.type]
+        if (!collection) continue
+
+        // A doc declaration is also a useful symbol declaration for editor
+        // tooling. Keep the real declaration when one exists, otherwise add
+        // a documentation-backed symbol so completion and navigation still
+        // work for documented architectural concepts.
+        let symbol = collection.find((entry) => entry.name === documentation.name)
+        if (!symbol) {
+            const token = documentation.token
+            symbol = {
+                id: nextSymbolId++,
+                kind: documentation.type,
+                name: documentation.name,
+                qualifiedName: moduleName === '<main>'
+                    ? documentation.name
+                    : `${moduleName}.${documentation.name}`,
+                moduleName,
+                filePath,
+                line: token.line,
+                column: token.column,
+                start: token.start,
+                end: token.end,
+                token,
+                parent: null,
+                documentedOnly: true,
+            }
+            collection.push(symbol)
+        }
+
+        symbol.documentation = documentation.content
+        symbol.documentationRecord = documentation
     }
 
     return result
@@ -566,6 +609,31 @@ function getModuleNameForFile(index, filePath) {
     return index.modulesByFile.get(path.resolve(filePath))?.name || '<main>'
 }
 
+function getSymbolDefinition(index, collection, name, preferredModuleName, options = {}) {
+    let candidates = collection.filter((symbol) => symbol.name === name)
+    if (!candidates.length) return null
+
+    const local = candidates.filter((symbol) => symbol.moduleName === preferredModuleName)
+    if (local.length) candidates = local
+    else if (candidates.length > 1) return null
+
+    if (options.preferDeclared) {
+        const declared = candidates.filter((symbol) => !symbol.documentedOnly)
+        if (declared.length) candidates = declared
+    }
+
+    return candidates.length === 1 ? candidates[0] : null
+}
+
+function locationFromToken(filePath, token) {
+    if (!token) return null
+    return {
+        filePath,
+        line: token.line,
+        column: token.column,
+    }
+}
+
 function findDefinition(index, filePath, offset) {
     const imported = resolveImportAt(index, filePath, offset)
     if (imported?.filePath) return { filePath: imported.filePath, line: 0, column: 0, kind: 'import' }
@@ -578,6 +646,53 @@ function findDefinition(index, filePath, offset) {
             column: use.target.column,
             kind: 'use',
         }
+    }
+
+    const module = index.modulesByFile.get(path.resolve(filePath))
+    const tokenIndex = module?.tokens.findIndex((token) => token.start <= offset && offset < token.end) ?? -1
+    const token = tokenIndex >= 0 ? module.tokens[tokenIndex] : null
+    if (!token || token.kind !== 'identifier') return null
+
+    const previous = module.tokens[tokenIndex - 1]
+    const preferredModuleName = getModuleNameForFile(index, filePath)
+    let symbolKind = null
+
+    if (previous?.value === 'type' || previous?.value === ':') symbolKind = 'type'
+    else if (previous?.value === 'trait' || previous?.value === 'req'
+        || previous?.value === 'when' || previous?.kind === 'operator') symbolKind = 'trait'
+    else if (previous?.value === 'comp') symbolKind = 'comp'
+
+    if (!symbolKind) return null
+
+    if (symbolKind === 'trait') {
+        // A trait's documentation is its most useful navigation target: traits
+        // may be introduced to the architecture through `doc trait Name`.
+        const documentation = findDocumentation(index, token.value, preferredModuleName, 'trait')
+        if (documentation) {
+            const location = locationFromToken(documentation.filePath, documentation.docToken || documentation.token)
+            if (location) return { ...location, kind: 'trait-documentation' }
+        }
+    }
+
+    const collection = symbolKind === 'type' ? index.types
+        : symbolKind === 'trait' ? index.traits
+            : index.components
+    const symbol = getSymbolDefinition(index, collection, token.value, preferredModuleName, {
+        preferDeclared: symbolKind === 'type',
+    })
+    if (symbol) {
+        return {
+            filePath: symbol.filePath,
+            line: symbol.line,
+            column: symbol.column,
+            kind: symbolKind,
+        }
+    }
+
+    const documentation = findDocumentation(index, token.value, preferredModuleName, symbolKind)
+    if (documentation) {
+        const location = locationFromToken(documentation.filePath, documentation.token)
+        if (location) return { ...location, kind: `${symbolKind}-documentation` }
     }
 
     return null

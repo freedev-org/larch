@@ -8,6 +8,16 @@ function activate(context) {
     let cached = null
     const discoveredCache = new Map()
 
+    context.subscriptions.push(vscode.commands.registerCommand('larch.openLocation', async (filePath, line, column) => {
+        if (typeof filePath !== 'string' || !path.isAbsolute(filePath)
+            || !Number.isInteger(line) || line < 0
+            || !Number.isInteger(column) || column < 0) return
+
+        const position = new vscode.Position(line, column)
+        const selection = new vscode.Range(position, position)
+        await vscode.window.showTextDocument(vscode.Uri.file(filePath), { selection })
+    }))
+
     function getIndex(document, extraModules = []) {
         const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri)
         const workspaceRoot = workspaceFolder?.uri.fsPath || path.dirname(document.uri.fsPath)
@@ -147,6 +157,12 @@ function activate(context) {
     context.subscriptions.push(vscode.languages.registerDefinitionProvider(selector, {
         provideDefinition(document, position) {
             const index = getIndex(document)
+            // `use a.b.Component` is exposed as one whole-path document link
+            // below. Returning a definition for each word segment here makes
+            // VS Code underline a, b and Component as separate click targets.
+            if (service.resolveUseAt(index, document.uri.fsPath, document.offsetAt(position))) {
+                return null
+            }
             const definition = service.findDefinition(index, document.uri.fsPath, document.offsetAt(position))
             if (!definition) return null
             const uri = vscode.Uri.file(definition.filePath)
@@ -159,7 +175,7 @@ function activate(context) {
             const index = getIndex(document)
             const module = index.modulesByFile.get(path.resolve(document.uri.fsPath))
             if (!module) return []
-            return module.imports.filter((item) => item.filePath).map((item) => {
+            const importLinks = module.imports.filter((item) => item.filePath).map((item) => {
                 const link = new vscode.DocumentLink(
                     new vscode.Range(document.positionAt(item.start), document.positionAt(item.end)),
                     vscode.Uri.file(item.filePath),
@@ -167,6 +183,21 @@ function activate(context) {
                 link.tooltip = `Open Larch module ${item.moduleName}`
                 return link
             })
+
+            const useLinks = module.uses.filter((item) => item.target).map((item) => {
+                const link = new vscode.DocumentLink(
+                    new vscode.Range(document.positionAt(item.start), document.positionAt(item.end)),
+                    vscode.Uri.parse(`command:larch.openLocation?${encodeURIComponent(JSON.stringify([
+                        item.target.filePath,
+                        item.target.line,
+                        item.target.column,
+                    ]))}`),
+                )
+                link.tooltip = `Open component ${item.target.qualifiedName} declaration`
+                return link
+            })
+
+            return [...importLinks, ...useLinks]
         },
     }))
 
