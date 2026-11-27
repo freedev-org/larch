@@ -42,6 +42,7 @@ export interface Declaration {
     condition?: Condition
     requirement?: string[]
     documentation?: Documentation
+    component_reference?: boolean
 }
 
 export interface Component {
@@ -54,6 +55,8 @@ export interface Component {
     traits: string[]
     requirements: string[][]
     conditions: Condition[]
+    token?: Token
+    type_token?: Token
 }
 
 export interface Type {
@@ -63,6 +66,7 @@ export interface Type {
     declarations: Declaration[]
     requirements: string[][]
     conditions: Condition[]
+    token?: Token
 }
 
 export interface Condition {
@@ -96,6 +100,7 @@ export interface LarchError {
     first: Token
     last: Token | null
     error: string
+    phase?: 'semantic'
 }
 
 export interface LarchConfig {

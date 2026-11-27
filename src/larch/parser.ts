@@ -190,6 +190,7 @@ class Parser {
             declarations: [],
             requirements: [],
             conditions: [],
+            token: name_token,
         }
 
         const key = qualified_name
@@ -292,12 +293,14 @@ class Parser {
         }
 
         let component_type: string | null = null
+        let component_type_token: Token | undefined
         if (this.match(TokenType.Colon)) {
             const type_token = this.expect(TokenType.Identifier, 'Expected a component type after ":".')
             if (!type_token) {
                 return null
             }
             component_type = type_token.lexeme
+            component_type_token = type_token
         }
 
         const parent = parent_context.component
@@ -312,6 +315,8 @@ class Parser {
             traits: [],
             requirements: [],
             conditions: [],
+            token: name_token,
+            type_token: component_type_token,
         }
 
         if (this.larch.components[qualified_name]) {
@@ -507,9 +512,7 @@ class Parser {
 
         if (context.condition) {
             context.condition.requirements.push(traits)
-        }
-
-        if (context.component) {
+        } else if (context.component) {
             context.component.requirements.push(traits)
         } else if (context.type) {
             context.type.requirements.push(traits)
@@ -656,6 +659,7 @@ class Parser {
             tokens: this.module.tokens.slice(start, this.position),
             children: [],
             name: target_name,
+            component_reference: true,
         }
 
         this.session.pending_uses.push({

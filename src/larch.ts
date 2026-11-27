@@ -40,3 +40,5 @@ export function larch_compile(path: string, config?: LarchConfig): Larch {
         rbuf.close(file)
     }
 }
+
+export { larch_run } from './larch/run.js'
