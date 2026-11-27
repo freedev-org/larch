@@ -1,0 +1,72 @@
+export enum TokenType {
+    String,
+    Identifier,
+    OpenBrace,
+    CloseBrace,
+    Keyword,
+    Colon,
+    Operator,
+}
+
+export interface Token {
+    type: TokenType
+    lexeme: string
+    line: number
+    column: number
+    file: string
+}
+
+export enum DeclarationType {
+    Documentation,
+    Type,
+    Component,
+    When,
+    Trait,
+    Use,
+}
+
+export interface Declaration {
+    tokens: Token[]
+    type: DeclarationType
+    children: Declaration[]
+}
+
+export interface Component {
+    name: string
+    type: string | null
+    declarations: Declaration[]
+}
+
+export interface Type {
+    name: string
+    declarations: Declaration[]
+}
+
+export enum DocumentationType {
+    Type,
+    Component,
+    Trait,
+}
+
+export interface Documentation {
+    type: DocumentationType
+    name: string
+    content: string
+}
+
+export interface LarchError {
+    first: Token
+    last: Token | null
+    error: string
+}
+
+export interface Larch {
+    name: string
+    tokens: Token[]
+    ast: Declaration[]
+    components: Record<string, Component>
+    types: Record<string, Type>
+    documentations: Record<string, Documentation>
+    modules: Record<string, Larch>
+    errors: LarchError[]
+}
