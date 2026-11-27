@@ -25,6 +25,9 @@ export function larch_compile(path: string, config?: LarchConfig): Larch {
         declarations: [],
     }
 
+    // Keep the main module's declaration tree available alongside imports.
+    larch.modules[main_module.name] = main_module
+
     try {
         if (!larch_lexer(larch, main_module)) {
             return larch

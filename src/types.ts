@@ -26,6 +26,8 @@ export enum DeclarationType {
     Component,
     When,
     Trait,
+    Requirement,
+    Import,
     Use,
 }
 
@@ -33,17 +35,42 @@ export interface Declaration {
     tokens: Token[]
     type: DeclarationType
     children: Declaration[]
+    name?: string
+    module_name?: string
+    component?: Component
+    type_declaration?: Type
+    condition?: Condition
+    requirement?: string[]
+    documentation?: Documentation
 }
 
 export interface Component {
     name: string
+    qualified_name: string
+    module_name: string
     type: string | null
+    parent: Component | null
+    owner_type: Type | null
     declarations: Declaration[]
+    traits: string[]
+    requirements: string[][]
+    conditions: Condition[]
 }
 
 export interface Type {
     name: string
+    qualified_name: string
+    module_name: string
     declarations: Declaration[]
+    requirements: string[][]
+    conditions: Condition[]
+}
+
+export interface Condition {
+    traits: string[]
+    operators: ('and' | 'or')[]
+    declarations: Declaration[]
+    requirements: string[][]
 }
 
 export enum DocumentationType {
