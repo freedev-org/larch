@@ -40,3 +40,56 @@ REQ_DECL = "req" TRAIT_NAME { "or" TRAIT_NAME } .
 OPERATOR = "and" | "or" .
 WHEN_DECL = "when" TRAIT_NAME { OPERATOR TRAIT_NAME } "{" { REQ_DECL } "}" .
 ```
+
+## Keywords
+
+`and`, `comp`, `doc`, `import`, `or`, `req`, `trait`, `type`, `use`, `when`
+
+## Declarations
+
+### comp
+```larch
+comp <name> { ... }
+comp <name>: <type> { ... }
+```
+
+### doc
+```larch
+doc <type> <name> `doc \` content`
+doc `doc content`
+```
+
+### import
+```larch
+import full.module.name
+```
+
+### req
+```larch
+req <trait-name>
+req <trait-name> or <trait-name> or <trait-name> ...
+```
+
+### trait
+```larch
+trait <trait-name>
+```
+
+### type
+```larch
+type <type-name>
+type <type-name> { ... }
+```
+
+### use
+```larch
+use full.component.name
+use local_component_name
+```
+
+### when
+```larch
+when <trait-name> { ... }
+when <trait-name> and <trait-name> ... { ... }
+when <trait-name> or <trait-name> ... { ... }
+```
