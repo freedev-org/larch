@@ -133,6 +133,29 @@ In the example above, the `main` component is declared with the type `SomeType`.
 the security requirements of his type, but his child `nice_component` doesn't need to attends the type requirements
 because this doesn't have his type declared.
 
+## Document declarations
+
+In Larch, documentation is part of the language syntax. You can document traits, components and types using the `doc`
+declaration. Example:
+
+```larch
+doc trait some-trait `This is a cool trait`
+doc type SomeType `This type is nice`
+doc comp any_component `This component is anything, whatever`
+
+doc `
+This component
+is so weird
+I don't like him.
+`
+comp weird {
+    # ...
+}
+```
+
+Like in the example above, you can also document a component, trait or type putting the `doc` declaration before it
+specifying only the documentation string.
+
 ## Modularization
 
 To avoid big specification files, you don't need to write everything on the same file, you can import declarations
