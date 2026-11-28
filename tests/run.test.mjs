@@ -155,6 +155,91 @@ test('validates type requirements and gives AND higher precedence than OR', () =
     })
 })
 
+test('type requirements validate only the component using the type, never its children', () => {
+    withProject(`
+        type SomeType {
+            req interface-ready
+        }
+
+        comp a : SomeType {
+            trait interface-ready
+            comp b {}
+        }
+    `, (larch) => {
+        // The type requirement is satisfied by a. It must not be inherited
+        // by b, which has no such trait and does not use SomeType.
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+
+    withProject(`
+        type SomeType {
+            req interface-ready
+        }
+
+        comp a : SomeType {
+            comp b {
+                trait interface-ready
+            }
+        }
+    `, (larch) => {
+        // Type requirements are still checked on a itself. The fact that b
+        // provides the trait does not satisfy a's requirement, and a's type
+        // requirement does not cause an additional error on b.
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 1)
+        assert.match(errors[0].error, /Component "a".*interface-ready/)
+        assert.ok(!errors.some(({ error }) => /a\.b/.test(error)))
+    })
+})
+
+test('type-level when requirements are also local to the component using the type', () => {
+    withProject(`
+        type SomeType {
+            when hardware-accelerated {
+                req active-cooling
+            }
+        }
+
+        comp a : SomeType {
+            trait hardware-accelerated
+            trait active-cooling
+            comp b {
+                trait hardware-accelerated
+            }
+        }
+    `, (larch) => {
+        // The type's condition is evaluated against a, and its requirement
+        // is not passed down to b even though b has the trigger trait.
+        assert.equal(larch_run(larch), true)
+        assert.deepEqual(semantic_errors(larch), [])
+    })
+
+    withProject(`
+        type SomeType {
+            when hardware-accelerated {
+                req active-cooling
+            }
+        }
+
+        comp a : SomeType {
+            trait hardware-accelerated
+            comp b {
+                trait hardware-accelerated
+            }
+        }
+    `, (larch) => {
+        // The condition applies to a only. Its missing requirement must not
+        // be duplicated as an inherited failure on b.
+        assert.equal(larch_run(larch), false)
+        const errors = semantic_errors(larch)
+        assert.equal(errors.length, 1)
+        assert.match(errors[0].error, /Component "a".*active-cooling/)
+        assert.ok(!errors.some(({ error }) => /a\.b/.test(error)))
+    })
+})
+
 test('applies component when conditions to matching descendants, not to their owner', () => {
     withProject(`
         comp accelerator-subsystem {

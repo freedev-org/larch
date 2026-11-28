@@ -126,7 +126,10 @@ function validate_component(
         }
     }
 
-    const type_requirements: RequirementInfo[] = []
+    // Type constraints are local to this component instance. They are kept
+    // separate from inherited/component requirements so they can never flow
+    // into descendant_requirements below.
+    const local_type_requirements: RequirementInfo[] = []
     let resolved_type: Type | undefined
     if (component.type) {
         const resolution = resolve_type(larch, component)
@@ -139,14 +142,14 @@ function validate_component(
             )
         } else {
             resolved_type = resolution.type
-            type_requirements.push(...direct_requirements(
+            local_type_requirements.push(...direct_requirements(
                 resolved_type.requirements,
                 resolved_type.declarations,
                 { kind: 'type', name: resolved_type.name, module_name: resolved_type.module_name },
             ))
             for (const condition of resolved_type.conditions) {
                 if (condition_matches(condition, component.traits)) {
-                    type_requirements.push(...condition_requirements(
+                    local_type_requirements.push(...condition_requirements(
                         condition,
                         { kind: 'type', name: resolved_type.name, module_name: resolved_type.module_name },
                     ))
@@ -157,7 +160,7 @@ function validate_component(
 
     const effective_requirements = unique_requirements([
         ...applicable_requirements,
-        ...type_requirements,
+        ...local_type_requirements,
     ])
     const missing_requirements = group_missing_requirements(
         effective_requirements.filter((requirement) =>
@@ -192,6 +195,10 @@ function validate_component(
         name: component.name,
         module_name: component.module_name,
     }
+    // Deliberately do not include local_type_requirements here: requirements
+    // declared by a type (including its when clauses) constrain only the
+    // component using that type. Only component-level req declarations
+    // cascade to children.
     const descendant_requirements = unique_requirements([
         ...inherited_requirements,
         ...direct_requirements(
