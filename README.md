@@ -55,8 +55,8 @@ comp auth {
 
 If you save the example above on a file named `example.larch`, you can interpret it running: `larch example.larch`
 
-This example demonstrate a common architectural vulnerability on APIs using JWT tokens when an attacker that could
-obtain an valid user's `refresh_token`, he can make a script to automatically refresh and obtain new refresh tokens
+This example demonstrate a common architectural vulnerability on APIs using JWT tokens when an attacker, that could
+obtain an valid user's `refresh_token`, can make a script to automatically refresh and obtain new refresh tokens
 that can't be revoked by the user, making the unauthorized access to user account virtually "impossible" to be
 revoked.
 
