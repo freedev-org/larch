@@ -9,6 +9,7 @@ import {
     DocumentationType,
     Larch,
     Token,
+    TokenType,
     Type,
 } from './types.js'
 
@@ -72,6 +73,35 @@ function display_path(file: string): string {
     if (!path.isAbsolute(file)) return file
     const relative = path.relative(process.cwd(), file)
     return relative && !relative.startsWith('..') ? relative : file
+}
+
+function format_location(token: Token): string {
+    return `${display_path(token.file)}:${token.line}:${token.column}`
+}
+
+function identifier_token(tokens: Token[], name: string): Token | undefined {
+    return tokens.find((token) => token.type === TokenType.Identifier && token.lexeme === name)
+}
+
+function declaration_identifier_token(
+    declaration: Declaration,
+    type: DocumentationType,
+    name: string,
+): Token | undefined {
+    switch (type) {
+        case DocumentationType.Trait:
+            return declaration.type === DeclarationType.Trait && declaration.name === name
+                ? identifier_token(declaration.tokens, name)
+                : undefined
+        case DocumentationType.Component:
+            return declaration.type === DeclarationType.Component && declaration.component?.name === name
+                ? declaration.component.token
+                : undefined
+        case DocumentationType.Type:
+            return declaration.type === DeclarationType.Type && declaration.type_declaration?.name === name
+                ? declaration.type_declaration.token
+                : undefined
+    }
 }
 
 function documentation_type_name(type: DocumentationType): string {
@@ -177,9 +207,16 @@ function find_documentation_references(
         if (module_name !== undefined && module.name !== module_name) continue
 
         const visit = (declarations: Declaration[]): void => {
-            for (const declaration of declarations) {
+            for (let index = 0; index < declarations.length; index++) {
+                const declaration = declarations[index]
                 if (declaration.documentation?.type === type && declaration.documentation.name === name) {
-                    const token = declaration.tokens[0]
+                    // Explicit `doc trait/type NAME` declarations contain the identifier
+                    // in their own token list. For implicit documentation syntax, the
+                    // documented declaration immediately follows the doc declaration.
+                    const token = identifier_token(declaration.tokens, name) ??
+                        (index + 1 < declarations.length
+                            ? declaration_identifier_token(declarations[index + 1], type, name)
+                            : undefined)
                     if (token) references.push({ token })
                 }
 
@@ -229,19 +266,23 @@ function print_documentation(
     const kind = documentation_type_name(type)
     const target_name = query
     let module_name: string | undefined
+    let declaration_token: Token | undefined
 
     if (type === DocumentationType.Component) {
         const component = resolve_component(larch, query)
         if (component) {
             module_name = component.module_name
+            declaration_token = component.token
         } else {
             const candidates = find_documentation(larch, type, query)
             if (candidates.length === 1) module_name = candidates[0].module_name
         }
     } else if (type === DocumentationType.Type) {
         const target_type = resolve_type(larch, query)
-        if (target_type) module_name = target_type.module_name
-        else {
+        if (target_type) {
+            module_name = target_type.module_name
+            declaration_token = target_type.token
+        } else {
             const candidates = find_documentation(larch, type, query)
             if (candidates.length === 1) module_name = candidates[0].module_name
         }
@@ -258,6 +299,9 @@ function print_documentation(
     }
 
     print_header(output, `${kind}: ${query}`, color)
+    if (declaration_token) {
+        output.write(`  Declared at: ${paint(format_location(declaration_token), ANSI.yellow, color)}\n`)
+    }
     if (entries.length === 0) {
         output.write(`  No documentation declared for ${kind} "${query}".\n`)
         return
@@ -300,7 +344,7 @@ function print_trait_references(
     for (const component of Object.values(larch.components)) {
         for (const declaration of component.declarations) {
             if (declaration.type !== DeclarationType.Trait || declaration.name !== trait_name) continue
-            const token = declaration.tokens[0]
+            const token = identifier_token(declaration.tokens, trait_name)
             if (token) references.push({ component, token })
         }
     }
@@ -317,11 +361,11 @@ function print_trait_references(
     }
 
     for (const reference of references) {
-        const location = `${display_path(reference.token.file)}:${reference.token.line}`
+        const location = format_location(reference.token)
         output.write(`  ${paint(reference.component.qualified_name, ANSI.green, color)}  ${paint(location, ANSI.yellow, color)}\n`)
     }
     for (const reference of documentation_references) {
-        const location = `${display_path(reference.token.file)}:${reference.token.line}`
+        const location = format_location(reference.token)
         output.write(`  ${paint(`doc trait ${short_name(trait_name)}`, ANSI.magenta, color)}  ${paint(location, ANSI.yellow, color)}\n`)
     }
     output.write(`${paint(`${references.length} trait declaration(s), ${documentation_references.length} documentation declaration(s).`, ANSI.dim, color)}\n`)
@@ -363,13 +407,13 @@ function print_type_references(
     }
 
     for (const component of references) {
-        const token = component.type_token ?? component.token
+        const token = component.type_token
         if (!token) continue
-        const location = `${display_path(token.file)}:${token.line}`
+        const location = format_location(token)
         output.write(`  ${paint(component.qualified_name, ANSI.green, color)}  ${paint(location, ANSI.yellow, color)}\n`)
     }
     for (const reference of documentation_references) {
-        const location = `${display_path(reference.token.file)}:${reference.token.line}`
+        const location = format_location(reference.token)
         output.write(`  ${paint(`doc type ${lookup_name}`, ANSI.magenta, color)}  ${paint(location, ANSI.yellow, color)}\n`)
     }
     output.write(`${paint(`${references.length} component(s), ${documentation_references.length} documentation declaration(s).`, ANSI.dim, color)}\n`)

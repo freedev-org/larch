@@ -120,10 +120,13 @@ test('opens the interactive documentation browser and supports its commands', ()
         assert.match(result.stdout, /External trait documentation/)
         assert.match(result.stdout, /Processor documentation/)
         assert.match(result.stdout, /CPU type documentation/)
-        assert.match(result.stdout, /Rack\s+model\.larch:4/)
-        assert.match(result.stdout, /Controller\s+model\.larch:9/)
-        assert.match(result.stdout, /doc trait Powered\s+model\.larch:3/)
-        assert.match(result.stdout, /doc type CPU\s+model\.larch:6/)
+        assert.match(result.stdout, /Declared at: model\.larch:2:38/)
+        assert.match(result.stdout, /Declared at: model\.larch:7:6/)
+        assert.match(result.stdout, /Rack\s+model\.larch:4:9/)
+        assert.match(result.stdout, /Controller\s+model\.larch:9:31/)
+        assert.match(result.stdout, /doc trait Powered\s+model\.larch:3:13/)
+        assert.match(result.stdout, /Controller\s+model\.larch:9:19/)
+        assert.match(result.stdout, /doc type CPU\s+model\.larch:6:10/)
         const tree_output = result.stdout.split('component tree: Rack.Processor')[1]?.split('Leaving documentation browser')[0] ?? ''
         assert.match(tree_output, /^\nProcessor/m)
         assert.match(tree_output, /└── Cache/)
@@ -135,6 +138,34 @@ test('opens the interactive documentation browser and supports its commands', ()
     }
 })
 
+
+
+test('documentation reference locations point to the documented identifier token', () => {
+    const project = create_project()
+    try {
+        project.write('implicit.larch', [
+            'comp Engine {',
+            '  doc `Durability documentation`',
+            '  trait Durable',
+            '}',
+            'doc `Voltage documentation`',
+            'type Voltage {}',
+        ].join('\n'))
+
+        const result = spawnSync(process.execPath, [binary, '--doc', '--no-color', 'implicit.larch'], {
+            cwd: project.directory,
+            input: 'rt Durable\nrty Voltage\nexit\n',
+            encoding: 'utf8',
+        })
+
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, /Engine\s+implicit\.larch:3:9/)
+        assert.match(result.stdout, /doc trait Durable\s+implicit\.larch:3:9/)
+        assert.match(result.stdout, /doc type Voltage\s+implicit\.larch:6:6/)
+    } finally {
+        project.cleanup()
+    }
+})
 
 test('tree requires a full component name and prints only that component subtree', () => {
     const project = create_project()
