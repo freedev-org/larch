@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { larch_compile, larch_run } from './larch.js'
+import { start_doc_mode } from './doc.js'
 import { LarchError, Token } from './types.js'
 
 interface CliOptions {
@@ -13,6 +14,7 @@ interface CliOptions {
     verbose: boolean
     quiet: boolean
     color: boolean
+    doc: boolean
     help: boolean
     version: boolean
 }
@@ -50,6 +52,7 @@ Options:
   -v, --verbose              Show compilation and module details
   -q, --quiet                Suppress success output
   -C, --no-color             Disable colored terminal output
+      --doc                  Open the interactive architecture documentation browser
   -I, --include-path PATH    Add a module search path (may be repeated)
       --                     End option parsing
 
@@ -68,6 +71,7 @@ function default_options(): CliOptions {
         quiet: false,
         // Color is on by default. Respect the conventional NO_COLOR opt-out.
         color: process.env.NO_COLOR === undefined || process.env.NO_COLOR === '',
+        doc: false,
         help: false,
         version: false,
     }
@@ -115,6 +119,10 @@ export function parse_cli_arguments(args: string[]): ParseArgumentsResult {
                 case '--quiet':
                     if (inline_value !== undefined) return { options, error: 'Option --quiet does not accept a value.' }
                     options.quiet = true
+                    break
+                case '--doc':
+                    if (inline_value !== undefined) return { options, error: 'Option --doc does not accept a value.' }
+                    options.doc = true
                     break
                 case '--no-color':
                     if (inline_value !== undefined) return { options, error: 'Option --no-color does not accept a value.' }
@@ -433,6 +441,15 @@ export function main(args: string[] = process.argv.slice(2)): number {
     }
 
     const compile_error_count = larch.errors.length
+
+    // Documentation browsing uses the parsed declaration model directly. It
+    // intentionally does not run semantic validation, so incomplete models
+    // can still be explored while their documentation is being authored.
+    if (options.doc && compile_error_count === 0) {
+        start_doc_mode(larch, { color: options.color })
+        return 0
+    }
+
     if (compile_error_count === 0) {
         verbose(
             `Loaded ${Object.keys(larch.modules).length} module(s), ${Object.keys(larch.types).length} type(s), and ${Object.keys(larch.components).length} component(s).`,

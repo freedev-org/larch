@@ -45,6 +45,7 @@ test('prints concise help with author, license, and repository metadata', () => 
     assert.match(result.stdout, /License: MIT/)
     assert.match(result.stdout, /https:\/\/github\.com\/freedev-org\/larch/)
     assert.match(result.stdout, /--include-path PATH/)
+    assert.match(result.stdout, /--doc/)
 })
 
 test('runs correctly when invoked through a Unix-style package-bin symlink', (context) => {
@@ -74,6 +75,75 @@ test('prints the package version', () => {
     const result = run_cli(['--version'], project_root)
     assert.equal(result.status, 0)
     assert.match(result.stdout, /^larch 0\.1\.0\s*$/)
+})
+
+
+test('opens the interactive documentation browser and supports its commands', () => {
+    const project = create_project()
+    try {
+        project.write('model.larch', [
+            'doc `Rack documentation` comp Rack {',
+            '  doc `Processor documentation` comp Processor { comp Cache {} }',
+            '  doc trait Powered `Powered trait documentation`',
+            '  trait Powered',
+            '}',
+            'doc type CPU `CPU type documentation`',
+            'type CPU {}',
+            'doc trait External `External trait documentation`',
+            'comp Controller : CPU { trait Powered }',
+        ].join('\n'))
+
+        const commands = [
+            'list-traits',
+            'lc',
+            'lty',
+            'trait External',
+            'c Rack.Processor',
+            'ty CPU',
+            'rt Powered',
+            'rty CPU',
+            'tree',
+            'exit',
+            '',
+        ].join('\n')
+
+        const result = spawnSync(process.execPath, [binary, '--doc', '--no-color', 'model.larch'], {
+            cwd: project.directory,
+            input: commands,
+            encoding: 'utf8',
+        })
+
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, /declared traits[\s\S]*External[\s\S]*Powered/)
+        assert.match(result.stdout, /declared components[\s\S]*Controller[\s\S]*Rack[\s\S]*Rack\.Processor/)
+        assert.match(result.stdout, /declared types[\s\S]*CPU/)
+        assert.match(result.stdout, /External trait documentation/)
+        assert.match(result.stdout, /Processor documentation/)
+        assert.match(result.stdout, /CPU type documentation/)
+        assert.match(result.stdout, /Rack\s+model\.larch:4/)
+        assert.match(result.stdout, /Controller\s+model\.larch:9/)
+        assert.match(result.stdout, /component tree[\s\S]*Rack[\s\S]*└── Processor[\s\S]*    └── Cache/)
+        assert.match(result.stdout, /Leaving documentation browser/)
+        assert.doesNotMatch(result.stdout, /\u001b\[/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('enables colors in the documentation browser by default', () => {
+    const project = create_project()
+    try {
+        project.write('model.larch', 'comp Rack {}')
+        const result = spawnSync(process.execPath, [binary, '--doc', 'model.larch'], {
+            cwd: project.directory,
+            input: 'exit\n',
+            encoding: 'utf8',
+        })
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(result.stdout, /\u001b\[/)
+    } finally {
+        project.cleanup()
+    }
 })
 
 test('accepts a valid architecture file and supports quiet mode', () => {
