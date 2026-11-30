@@ -102,7 +102,7 @@ test('opens the interactive documentation browser and supports its commands', ()
             'ty CPU',
             'rt Powered',
             'rty CPU',
-            'tree',
+            'tree Rack.Processor',
             'exit',
             '',
         ].join('\n')
@@ -122,9 +122,70 @@ test('opens the interactive documentation browser and supports its commands', ()
         assert.match(result.stdout, /CPU type documentation/)
         assert.match(result.stdout, /Rack\s+model\.larch:4/)
         assert.match(result.stdout, /Controller\s+model\.larch:9/)
-        assert.match(result.stdout, /component tree[\s\S]*Rack[\s\S]*└── Processor[\s\S]*    └── Cache/)
+        const tree_output = result.stdout.split('component tree: Rack.Processor')[1]?.split('Leaving documentation browser')[0] ?? ''
+        assert.match(tree_output, /^\nProcessor/m)
+        assert.match(tree_output, /└── Cache/)
+        assert.doesNotMatch(tree_output, /^Rack(?:\s|$)/m)
         assert.match(result.stdout, /Leaving documentation browser/)
         assert.doesNotMatch(result.stdout, /\u001b\[/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+
+test('tree requires a full component name and prints only that component subtree', () => {
+    const project = create_project()
+    try {
+        project.write('model.larch', [
+            'comp Rack {',
+            '  comp Processor {',
+            '    comp Cache {}',
+            '  }',
+            '  comp Fan {}',
+            '}',
+            'comp Controller {}',
+        ].join('\n'))
+
+        const result = spawnSync(process.execPath, [binary, '--doc', '--no-color', 'model.larch'], {
+            cwd: project.directory,
+            input: 'tree Rack.Processor\ntree\nexit\n',
+            encoding: 'utf8',
+        })
+
+        assert.equal(result.status, 0, result.stderr)
+        const tree_output = result.stdout.split('component tree: Rack.Processor')[1]?.split('Usage: tree')[0] ?? ''
+        assert.match(tree_output, /^\nProcessor/m)
+        assert.match(tree_output, /└── Cache/)
+        assert.doesNotMatch(tree_output, /\bRack\b|\bFan\b|\bController\b/)
+        assert.match(result.stdout, /Usage: tree <full\.component\.name>/)
+    } finally {
+        project.cleanup()
+    }
+})
+
+test('documentation help aligns command descriptions and wraps at 80 columns', () => {
+    const project = create_project()
+    try {
+        project.write('model.larch', 'comp Rack {}')
+        const result = spawnSync(process.execPath, [binary, '--doc', '--no-color', 'model.larch'], {
+            cwd: project.directory,
+            input: 'help\nexit\n',
+            encoding: 'utf8',
+        })
+
+        assert.equal(result.status, 0, result.stderr)
+        const lines = result.stdout.split('Commands:\n')[1].split('\n\nPress TAB')[0].split('\n')
+        const command_lines = lines.filter((line) => /^  (?:help|list-|trait \||comp \||type \||ref-|tree |exit)/.test(line))
+        assert.ok(command_lines.length >= 10)
+        const description_columns = command_lines.map((line) => {
+            const description = line.match(/(?:Show this help|List all declared|Show documentation|Show every|Print the hierarchy|Leave the documentation)/)
+            assert.ok(description, `missing command description in: ${line}`)
+            return description.index
+        })
+        assert.ok(description_columns.every((column) => column === description_columns[0]))
+        assert.ok(lines.every((line) => line.length <= 80), 'help line exceeds 80 columns')
+        assert.ok(lines.some((line) => line.startsWith(' '.repeat(description_columns[0]) + 'source line.')))
     } finally {
         project.cleanup()
     }

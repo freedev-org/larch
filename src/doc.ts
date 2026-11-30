@@ -33,6 +33,8 @@ interface ComponentChild {
     reference?: Declaration
 }
 
+const HELP_MAX_COLUMNS = 80
+
 const ANSI = {
     reset: '\u001b[0m',
     bold: '\u001b[1m',
@@ -54,7 +56,7 @@ const COMMANDS = [
     { names: ['type', 'ty'], usage: 'type | ty <type-name>', description: 'Show documentation for a type.' },
     { names: ['ref-trait', 'rt'], usage: 'ref-trait | rt <trait-name>', description: 'Show every trait declaration and its source line.' },
     { names: ['ref-type', 'rty'], usage: 'ref-type | rty <type-name>', description: 'Show every component using a type and its source line.' },
-    { names: ['tree'], usage: 'tree', description: 'Print the complete component hierarchy.' },
+    { names: ['tree'], usage: 'tree <full.component.name>', description: 'Print the hierarchy rooted at the specified component.' },
     { names: ['exit', 'quit'], usage: 'exit | quit', description: 'Leave the documentation browser.' },
 ] as const
 
@@ -329,29 +331,34 @@ function component_children(component: Component): ComponentChild[] {
     return children
 }
 
-function print_component_tree(larch: Larch, output: NodeJS.WritableStream, color: boolean): void {
-    print_header(output, 'component tree', color)
-    const roots = Object.values(larch.components).filter((component) => component.parent === null)
-    if (roots.length === 0) {
-        output.write('  No components declared.\n')
-        return
-    }
+function print_component_tree(
+    output: NodeJS.WritableStream,
+    component: Component,
+    color: boolean,
+): void {
+    print_header(output, `component tree: ${component.qualified_name}`, color)
 
     const printed = new Set<Component>()
-    const print_component = (component: Component, prefix: string, is_last: boolean): void => {
-        const is_root = component.parent === null
+    const print_component = (
+        current: Component,
+        prefix: string,
+        is_last: boolean,
+        is_root: boolean,
+    ): void => {
         const branch = is_root ? '' : (is_last ? '└── ' : '├── ')
-        const type_suffix = component.type ? ` : ${component.type}` : ''
-        output.write(`${prefix}${branch}${paint(component.name + type_suffix, ANSI.green, color)}\n`)
-        printed.add(component)
+        const type_suffix = current.type ? ` : ${current.type}` : ''
+        output.write(`${prefix}${branch}${paint(current.name + type_suffix, ANSI.green, color)}\n`)
+        printed.add(current)
 
-        const children = component_children(component)
+        const children = component_children(current)
         const child_prefix = is_root ? '' : prefix + (is_last ? '    ' : '│   ')
         for (let index = 0; index < children.length; index++) {
             const child = children[index]
             const last = index === children.length - 1
             if (child.component) {
-                if (!printed.has(child.component)) print_component(child.component, child_prefix, last)
+                if (!printed.has(child.component)) {
+                    print_component(child.component, child_prefix, last, false)
+                }
             } else if (child.reference) {
                 const target = child.reference.component
                 const label = `use ${child.reference.name ?? target?.qualified_name ?? '<unresolved>'}`
@@ -362,17 +369,46 @@ function print_component_tree(larch: Larch, output: NodeJS.WritableStream, color
         }
     }
 
-    for (const root of roots) {
-        if (printed.has(root)) continue
-        print_component(root, '', true)
+    print_component(component, '', true, true)
+}
+
+function wrap_help_text(value: string, width: number): string[] {
+    const words = value.split(/\s+/).filter(Boolean)
+    const lines: string[] = []
+    let line = ''
+
+    for (const word of words) {
+        if (!line) {
+            line = word
+            continue
+        }
+        if (line.length + 1 + word.length <= width) {
+            line += ` ${word}`
+        } else {
+            lines.push(line)
+            line = word
+        }
     }
+
+    if (line) lines.push(line)
+    return lines.length > 0 ? lines : ['']
 }
 
 function show_help(output: NodeJS.WritableStream, color: boolean): void {
     print_header(output, 'Larch documentation browser', color)
     output.write('Commands:\n')
+
+    const usage_width = Math.max(...COMMANDS.map((command) => command.usage.length))
+    const description_column = 2 + usage_width + 2
+    const description_width = Math.max(1, HELP_MAX_COLUMNS - description_column)
+
     for (const command of COMMANDS) {
-        output.write(`  ${paint(command.usage, ANSI.green, color)}\t${command.description}\n`)
+        const usage = `  ${command.usage.padEnd(usage_width)}  `
+        const description_lines = wrap_help_text(command.description, description_width)
+        output.write(`${paint(usage, ANSI.green, color)}${description_lines[0]}\n`)
+        for (const line of description_lines.slice(1)) {
+            output.write(`${' '.repeat(description_column)}${line}\n`)
+        }
     }
     output.write('\nPress TAB to complete commands and their arguments. Use Ctrl+D or exit to leave.\n')
 }
@@ -406,6 +442,7 @@ function complete_input(larch: Larch, line: string): [string[], string] {
             values = declared_traits(larch)
             break
         case 'comp':
+        case 'tree':
             values = declared_components(larch)
             break
         case 'type':
@@ -434,7 +471,7 @@ function execute_command(
         return
     }
 
-    const needs_argument = ['trait', 'comp', 'type', 'ref-trait', 'ref-type'].includes(command)
+    const needs_argument = ['trait', 'comp', 'type', 'ref-trait', 'ref-type', 'tree'].includes(command)
     if (needs_argument && arguments_.length !== 1) {
         output.write(`Usage: ${COMMANDS.find((entry) => entry.names[0] === command)?.usage}\n`)
         return
@@ -484,9 +521,15 @@ function execute_command(
         case 'ref-type':
             print_type_references(larch, output, arguments_[0], color)
             break
-        case 'tree':
-            print_component_tree(larch, output, color)
+        case 'tree': {
+            const component = larch.components[arguments_[0]]
+            if (!component) {
+                output.write(`Component "${arguments_[0]}" was not found. Use its full component name.\n`)
+                break
+            }
+            print_component_tree(output, component, color)
             break
+        }
         case 'exit':
             output.write('Leaving documentation browser.\n')
             close()
