@@ -48,6 +48,19 @@ WHEN_DECL = "when" TRAIT_NAME { OPERATOR TRAIT_NAME } "{" { REQ_DECL } "}" .
 
 `and`, `comp`, `doc`, `import`, `or`, `req`, `trait`, `type`, `use`, `when`
 
+**Note**: Identifiers cannot be any of these keywords.
+
+## Comments
+
+You can add one-line comments using `#`, example:
+
+```
+# One comment
+comp any {
+    trait anything # I am another comment
+}
+```
+
 ## Declarations
 
 ### comp
@@ -59,13 +72,19 @@ comp <name>: <type> { ... }
 ### doc
 ```larch
 doc <type> <name> `doc \` content`
+
 doc `doc content`
+# Followed by a trait, comp or type declaration.
 ```
+
+**Note**: Documentation strings are multiline.
 
 ### import
 ```larch
 import full.module.name
 ```
+
+The import path will be converted like: `full/module/name.larch`
 
 ### req
 ```larch
@@ -86,9 +105,12 @@ type <type-name> { ... }
 
 ### use
 ```larch
-use full.component.name
+use full.module.name.component_name
 use local_component_name
 ```
+
+The module is implicit imported if not yet imported. The import path will be converted like:
+Component `component_name` on module `full/module/name.larch`.
 
 ### when
 ```larch
