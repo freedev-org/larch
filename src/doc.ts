@@ -28,6 +28,10 @@ interface TraitReference {
     token: Token
 }
 
+interface DocumentationReference {
+    token: Token
+}
+
 interface ComponentChild {
     component?: Component
     reference?: Declaration
@@ -161,6 +165,38 @@ function find_documentation(
     return entries
 }
 
+function find_documentation_references(
+    larch: Larch,
+    type: DocumentationType,
+    name: string,
+    module_name?: string,
+): DocumentationReference[] {
+    const references: DocumentationReference[] = []
+
+    for (const module of Object.values(larch.modules)) {
+        if (module_name !== undefined && module.name !== module_name) continue
+
+        const visit = (declarations: Declaration[]): void => {
+            for (const declaration of declarations) {
+                if (declaration.documentation?.type === type && declaration.documentation.name === name) {
+                    const token = declaration.tokens[0]
+                    if (token) references.push({ token })
+                }
+
+                // A `use` declaration points at another component's declarations.
+                // Those declarations are visited through their owning module instead.
+                if (!declaration.component_reference && declaration.children.length > 0) {
+                    visit(declaration.children)
+                }
+            }
+        }
+
+        visit(module.declarations)
+    }
+
+    return references
+}
+
 function print_header(output: NodeJS.WritableStream, title: string, color: boolean): void {
     output.write(`${paint(title, ANSI.bold + ANSI.cyan, color)}\n`)
 }
@@ -269,8 +305,14 @@ function print_trait_references(
         }
     }
 
-    if (references.length === 0) {
-        output.write(`  No trait declarations found for "${trait_name}".\n`)
+    const documentation_references = find_documentation_references(
+        larch,
+        DocumentationType.Trait,
+        short_name(trait_name),
+    )
+
+    if (references.length === 0 && documentation_references.length === 0) {
+        output.write(`  No trait declarations or documentation found for "${trait_name}".\n`)
         return
     }
 
@@ -278,7 +320,11 @@ function print_trait_references(
         const location = `${display_path(reference.token.file)}:${reference.token.line}`
         output.write(`  ${paint(reference.component.qualified_name, ANSI.green, color)}  ${paint(location, ANSI.yellow, color)}\n`)
     }
-    output.write(`${paint(`${references.length} declaration(s).`, ANSI.dim, color)}\n`)
+    for (const reference of documentation_references) {
+        const location = `${display_path(reference.token.file)}:${reference.token.line}`
+        output.write(`  ${paint(`doc trait ${short_name(trait_name)}`, ANSI.magenta, color)}  ${paint(location, ANSI.yellow, color)}\n`)
+    }
+    output.write(`${paint(`${references.length} trait declaration(s), ${documentation_references.length} documentation declaration(s).`, ANSI.dim, color)}\n`)
 }
 
 function print_type_references(
@@ -304,8 +350,15 @@ function print_type_references(
         const candidates = Object.values(larch.types).filter((type) => type.name === component.type)
         return candidates.length === 1 && candidates[0] === resolved_type
     })
-    if (references.length === 0) {
-        output.write(`  No components using type "${type_name}" were found.\n`)
+    const documentation_references = find_documentation_references(
+        larch,
+        DocumentationType.Type,
+        lookup_name,
+        resolved_type?.module_name,
+    )
+
+    if (references.length === 0 && documentation_references.length === 0) {
+        output.write(`  No type references or documentation declarations found for \"${type_name}\".\n`)
         return
     }
 
@@ -315,7 +368,11 @@ function print_type_references(
         const location = `${display_path(token.file)}:${token.line}`
         output.write(`  ${paint(component.qualified_name, ANSI.green, color)}  ${paint(location, ANSI.yellow, color)}\n`)
     }
-    output.write(`${paint(`${references.length} component(s).`, ANSI.dim, color)}\n`)
+    for (const reference of documentation_references) {
+        const location = `${display_path(reference.token.file)}:${reference.token.line}`
+        output.write(`  ${paint(`doc type ${lookup_name}`, ANSI.magenta, color)}  ${paint(location, ANSI.yellow, color)}\n`)
+    }
+    output.write(`${paint(`${references.length} component(s), ${documentation_references.length} documentation declaration(s).`, ANSI.dim, color)}\n`)
 }
 
 function component_children(component: Component): ComponentChild[] {

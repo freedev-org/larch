@@ -122,6 +122,8 @@ test('opens the interactive documentation browser and supports its commands', ()
         assert.match(result.stdout, /CPU type documentation/)
         assert.match(result.stdout, /Rack\s+model\.larch:4/)
         assert.match(result.stdout, /Controller\s+model\.larch:9/)
+        assert.match(result.stdout, /doc trait Powered\s+model\.larch:3/)
+        assert.match(result.stdout, /doc type CPU\s+model\.larch:6/)
         const tree_output = result.stdout.split('component tree: Rack.Processor')[1]?.split('Leaving documentation browser')[0] ?? ''
         assert.match(tree_output, /^\nProcessor/m)
         assert.match(tree_output, /└── Cache/)
